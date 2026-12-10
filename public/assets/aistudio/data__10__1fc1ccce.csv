@@ -1,0 +1,8 @@
+"Capa","Opción","Notas"
+"Cliente","Unity (cross-platform, animaciones ricas) o Flutter (si prefieres web + móvil con un solo código)","Unity es lo que usa GGPoker para sus juegos especiales (PowerUp, etc.)"
+"Transporte real-time","WebSockets (Socket.IO o custom)","Latencia <50 ms intra-región. Reconnect con state sync."
+"Backend","Go o Elixir/Phoenix (concurrency masiva) o Node.js (si tu equipo es JS)","Server-authoritative siempre."
+"DB","PostgreSQL (transacciones, balances) + Redis (estado de mesa en memoria, caching)","Redis para el hot path de la mesa; Postgres para persistencia."
+"RNG","CSPRNG del SO + certificación GLI/iTech","No inventes tu propio RNG."
+"Infra","AWS (o GCP) con auto-scaling por región","PokerStars migró de 33 data centers físicos a AWS. Hazlo cloud-native desde el día 1."
+"Seguridad","TLS 1.3, 2FA, KYC/AML, anti-collusion, anti-bot","Anti-bot: fingerprinting de timing (un bot tiene timing demasiado regular)."

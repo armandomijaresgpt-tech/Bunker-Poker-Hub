@@ -1,0 +1,13 @@
+[package]
+name = "sasori_poker_core"
+version = "0.1.0"
+edition = "2021"
+description = "Server-authoritative Rust poker engine for Sasori Poker Club (CSPRNG shuffle, multi-variant evaluator, side pots)."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+rand = "0.8"
+sha2 = "0.10"

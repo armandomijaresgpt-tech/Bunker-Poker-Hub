@@ -1,0 +1,6 @@
+{
+  "name": "Sasori Poker Pro",
+  "description": "Plataforma profesional de poker competitivo por puntos con mesa 3D en tiempo real, torneos, ligas y estadísticas avanzadas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

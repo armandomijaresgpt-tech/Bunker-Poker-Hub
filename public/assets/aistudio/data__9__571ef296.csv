@@ -1,0 +1,8 @@
+"Oportunidad","Detalle"
+"AI coach integrado en la mesa","Apps como ,  y  ya ofrecen coaching GTO fuera de la mesa. Nadie lo integra durante el juego legalmente (solo en modo práctica vs. bots). Un ""modo coaching"" donde juegas vs. IA y el coach explica cada calle en lenguaje natural es un hueco enorme."
+"Streaming integrado","Twitch/YouTube embed con overlay de manos. PokerStars no lo ofrece."
+"Modo voz en mesa","Voz real entre jugadores (con filtro de toxicidad). 888poker lo probó, nadie lo pulió."
+"Gamificación + quests","Misiones diarias, niveles, logros, ""Poker School"" con lecciones cortas. GGPoker tiene algo de esto; nadie lo hace bien."
+"Cripto + fiat dual","Rakeback en crypto, pagos en stablecoins. Competidores aún no lo integran bien."
+"Offline-first journal"," demostró que los players quieren un journal que funcione sin señal (card rooms). Si tu app tiene modo live + online, un journal offline-first es un diferenciador."
+"API abierta para analytics","PokerStars permite exportar hand history pero no tiene API. Si ofreces una API REST/WebSocket para que developers construyan herramientas encima, atraes a la comunidad técnica."
