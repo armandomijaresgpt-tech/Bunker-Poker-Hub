@@ -10,25 +10,60 @@ import {
   INITIAL_TABLES,
   INITIAL_TOURNAMENTS,
   MONTHLY_LEAGUE_RANKS,
+  SEED_COMMUNITY_USERS,
   buildBlindSchedule,
   normalizeLeagueTier,
 } from '../data/seedData';
 import {
+  deleteClubFromSupabase,
+  deleteEventClockFromSupabase,
+  deleteFriendshipFromSupabase,
+  deleteJournalEntryFromSupabase,
+  deleteLeagueFromSupabase,
+  deleteTableFromSupabase,
+  deleteTournamentFromSupabase,
+  fetchAppSnapshotFromSupabase,
+  fetchDirectoryProfilesFromSupabase,
   fetchLeaderboardFromSupabase,
+  fetchSocialSnapshotFromSupabase,
+  fetchUserPrivateSnapshotFromSupabase,
   initSupabaseClient,
+  insertClubSubscriptionToSupabase,
+  insertDirectMessageToSupabase,
+  insertSeasonRewardToSupabase,
   isSupabaseConfigured,
+  loginUserInSupabase,
+  markDirectMessagesReadInSupabase,
   recordHandToSupabase,
   subscribeToPokerRealtime,
+  syncPreferencesToSupabase,
   syncProfileToSupabase,
+  upsertClubToSupabase,
+  upsertEventClockToSupabase,
+  upsertFriendshipToSupabase,
+  upsertGameInviteToSupabase,
+  upsertJournalEntryToSupabase,
+  upsertLeagueToSupabase,
+  upsertLiveStreamToSupabase,
+  upsertRoomStateToSupabase,
+  upsertTableToSupabase,
+  upsertTournamentToSupabase,
 } from '../lib/supabase';
 import {
   ActionFeedEntry,
   AllInInsuranceOffer,
+  AnteMode,
   AppNotification,
   AppView,
   Card,
   ClockBlindRow,
+  ClubPaymentMethod,
+  ClubSubscriptionPayment,
+  DirectMessage,
   EventClockInstance,
+  FriendConnection,
+  GameInvite,
+  GameInviteTargetType,
   GamePhase,
   HandRecord,
   HandResultType,
@@ -36,20 +71,37 @@ import {
   LeaderboardEntry,
   LeagueItem,
   LeagueTier,
+  LiveStreamSession,
   PlayerActionType,
+  PlayerSearchItem,
   PokerGameVariant,
   PokerTableConfig,
   PotSlice,
   PrivateClub,
   SeatHudStats,
   SeasonRewardRecord,
+  StreamChatMessage,
+  StreamReactionEvent,
   TableChatMessage,
   TableMode,
   TablePreferences,
   TableSeat,
+  TournamentFormat,
   TournamentItem,
   UserProfile,
+  UserRole,
 } from '../types/poker';
+import {
+  CLUB_PRIVADO_MONTHLY_FEE_POINTS,
+  CLUB_PRIVADO_MONTHLY_FEE_USD,
+  DEFAULT_FRIENDLY_POINTS,
+  canBroadcastLiveStream,
+  canCreatePrivateClub,
+  canCreateTournamentsOrLeagues,
+  hasActiveClubPrivilege,
+  hashPasswordSha256,
+  isClubFeeExemptUser,
+} from '../utils/authCrypto';
 import {
   clockRowsToBlindSchedule,
   getClockRowsForTable,
@@ -62,8 +114,11 @@ import {
   MultiplayerSyncEvent,
   TAB_CLIENT_ID,
   buildRoomInviteUrl,
+  buildStreamSpectatorUrl,
   clearRoomParamFromUrl,
+  clearStreamParamFromUrl,
   extractRoomParamFromUrl,
+  extractStreamParamFromUrl,
   loadSharedRoomStates,
 } from '../utils/multiplayerSync';
 import {
@@ -87,6 +142,10 @@ const STORAGE_CLUBS_KEY = 'sasori_poker_clubs_v1';
 const STORAGE_SEASON_KEY = 'sasori_poker_monthly_season_v1';
 const STORAGE_SEASON_REWARDS_KEY = 'sasori_poker_season_rewards_v1';
 const STORAGE_EVENT_CLOCKS_KEY = 'sasori_event_clocks_v1';
+const STORAGE_FRIENDS_KEY = 'bunker_poker_friends_v1';
+const STORAGE_DMS_KEY = 'bunker_poker_dms_v1';
+const STORAGE_INVITES_KEY = 'bunker_poker_invites_v1';
+const STORAGE_STREAMS_KEY = 'bunker_poker_streams_v1';
 
 function getCurrentCalendarMonthKey(): string {
   const now = new Date();
@@ -205,17 +264,36 @@ export interface SpinGoPendingModal {
 }
 
 interface PokerAppContextValue {
-  // Auth
+  // Auth & RBAC
   currentUser: UserProfile | null;
+  allUsers: Omit<UserProfile, 'password' | 'passwordHash'>[];
   isAuthLoading: boolean;
   authError: string | null;
   clearAuthError: () => void;
-  login: (email: string, password: string) => Promise<boolean>;
-  register: (username: string, email: string, password: string, avatarColor?: string) => Promise<boolean>;
+  login: (identifier: string, password: string) => Promise<boolean>;
+  register: (
+    username: string,
+    email: string,
+    password: string,
+    avatarColor?: string,
+    role?: 'usuario_comun' | 'club_privado',
+    payNowWithPoints?: boolean
+  ) => Promise<boolean>;
   loginDemo: () => Promise<void>;
   logout: () => void;
   updateProfile: (username: string, avatarColor: string) => void;
   rechargePracticePoints: () => void;
+  resetFriendlyPoints: () => void;
+  payClubMonthlyFee: (method: ClubPaymentMethod, referenceCode?: string) => Promise<boolean>;
+  adminUpdateUserAccount: (
+    targetUserId: string,
+    patch: {
+      role?: UserRole;
+      clubFeeExempt?: boolean;
+      clubSubscriptionStatus?: UserProfile['clubSubscriptionStatus'];
+      resetFriendlyPoints?: boolean;
+    }
+  ) => void;
 
   // Navigation
   activeView: AppView;
@@ -231,10 +309,13 @@ interface PokerAppContextValue {
   activeTable: PokerTableConfig;
   createTable: (config: Omit<PokerTableConfig, 'id' | 'status' | 'createdBy'>) => void;
   updateTableConfig: (tableId: string, patch: Partial<PokerTableConfig>) => void;
-  createTournament: (config: Omit<TournamentItem, 'id' | 'registeredCount' | 'status'>) => TournamentItem;
+  deleteTable: (tableId: string) => void;
+  createTournament: (config: Omit<TournamentItem, 'id' | 'registeredCount' | 'status'>) => TournamentItem | null;
   updateTournament: (tournamentId: string, patch: Partial<TournamentItem>) => void;
-  createLeague: (config: Omit<LeagueItem, 'id' | 'activePlayersCount' | 'leaderName'>) => LeagueItem;
+  deleteTournament: (tournamentId: string) => void;
+  createLeague: (config: Omit<LeagueItem, 'id' | 'activePlayersCount' | 'leaderName'>) => LeagueItem | null;
   updateLeague: (leagueId: string, patch: Partial<LeagueItem>) => void;
+  deleteLeague: (leagueId: string) => void;
   createPrivateClub: (config: {
     name: string;
     description: string;
@@ -242,10 +323,31 @@ interface PokerAppContextValue {
     defaultVariant: PokerGameVariant;
     accentColor: string;
     isPrivate: boolean;
-  }) => PrivateClub | null;
+    requiresPassword?: boolean;
+    clubPassword?: string;
+    defaultSmallBlind?: number;
+    defaultBigBlind?: number;
+    defaultStartingStack?: number;
+    defaultAnteMode?: AnteMode;
+    allowMemberBlindControl?: boolean;
+  }) => Promise<PrivateClub | null>;
   updatePrivateClub: (
     clubId: string,
-    patch: Partial<Pick<PrivateClub, 'name' | 'description' | 'defaultVariant' | 'accentColor' | 'isPrivate'>>
+    patch: Partial<
+      Pick<
+        PrivateClub,
+        | 'name'
+        | 'description'
+        | 'defaultVariant'
+        | 'accentColor'
+        | 'isPrivate'
+        | 'defaultSmallBlind'
+        | 'defaultBigBlind'
+        | 'defaultStartingStack'
+        | 'defaultAnteMode'
+        | 'allowMemberBlindControl'
+      >
+    >
   ) => void;
   regenerateClubCode: (clubId: string) => void;
   deletePrivateClub: (clubId: string) => void;
@@ -255,7 +357,9 @@ interface PokerAppContextValue {
     clubId: string,
     config: Omit<PokerTableConfig, 'id' | 'status' | 'createdBy' | 'clubId'>
   ) => void;
+  adjustClubTableBlinds: (clubId: string, tableId: string, smallBlind: number, bigBlind: number) => boolean;
   joinTable: (tableId: string) => void;
+  leaveFriendlyMatch: (tableId?: string) => void;
   joinLeague: (leagueId: string) => void;
   joinTournament: (tournamentId: string) => void;
   preRegisterTournament: (tournamentId: string) => void;
@@ -263,7 +367,7 @@ interface PokerAppContextValue {
   toggleTournamentReminder: (tournamentId: string) => void;
   tournamentClockNow: number;
   quickSeat: (preferredVariant?: PokerGameVariant | 'all') => void;
-  joinPrivateClubByCode: (inviteCode: string) => boolean;
+  joinPrivateClubByCode: (inviteCode: string, clubPassword?: string) => Promise<boolean>;
   copyRoomInvite: (codeOrTableId: string, label?: string) => void;
 
   // Multi-Clock Director Engine (per Tournament / Table)
@@ -284,6 +388,79 @@ interface PokerAppContextValue {
     clockId: string,
     patch: Partial<Pick<EventClockInstance, 'entriesCount' | 'activePlayersCount' | 'rebuysCount' | 'addonsCount' | 'knockoutsCount'>>
   ) => void;
+  updateClockLevelsLive: (
+    clockId: string,
+    nextLevels: ClockBlindRow[],
+    anteModeOverride?: AnteMode
+  ) => void;
+
+  // Social: Friends, Private Messages & Game Invites
+  friends: FriendConnection[];
+  directMessages: DirectMessage[];
+  gameInvites: GameInvite[];
+  searchablePlayers: PlayerSearchItem[];
+  unreadSocialCount: number;
+  showFriendsModal: boolean;
+  friendsModalTab: 'friends' | 'messages' | 'requests' | 'search';
+  activeDmPeerId: string | null;
+  openFriendsModal: (tab?: 'friends' | 'messages' | 'requests' | 'search', peerId?: string | null) => void;
+  closeFriendsModal: () => void;
+  sendFriendRequest: (target: PlayerSearchItem | string) => void;
+  respondFriendRequest: (friendshipId: string, accept: boolean) => void;
+  removeFriend: (friendshipId: string) => void;
+  sendDirectMessage: (recipientId: string, text: string) => void;
+  markConversationRead: (peerId: string) => void;
+  sendGameInvite: (
+    recipientId: string,
+    targetType: GameInviteTargetType,
+    targetId: string,
+    customMessage?: string
+  ) => void;
+  respondGameInvite: (inviteId: string, accept: boolean) => void;
+
+  // Live Streaming (Gamer Studio, Stream Marketplace & Password Streams)
+  liveStreams: LiveStreamSession[];
+  activeStreamId: string | null;
+  isStreamHubOpen: boolean;
+  streamHubTab: 'market' | 'my_games' | 'viewer';
+  preselectedStreamTarget: { targetType: 'table' | 'tournament'; targetId: string } | null;
+  unlockedStreamIds: string[];
+  openLiveStreamHub: (
+    tab?: 'market' | 'my_games' | 'viewer',
+    preselect?: { targetType: 'table' | 'tournament'; targetId: string } | null
+  ) => void;
+  closeLiveStreamHub: () => void;
+  startLiveStream: (options: {
+    targetType: 'table' | 'tournament';
+    targetId: string;
+    title?: string;
+    hideHostHoleCards?: boolean;
+    requiresPassword?: boolean;
+    streamPassword?: string;
+  }) => LiveStreamSession | null;
+  updateLiveStreamSettings: (
+    streamId: string,
+    patch: {
+      title?: string;
+      hideHostHoleCards?: boolean;
+      requiresPassword?: boolean;
+      streamPassword?: string;
+    }
+  ) => void;
+  stopLiveStream: (streamId: string) => void;
+  toggleStreamHideHoleCards: (streamId: string) => void;
+  watchLiveStream: (streamId: string) => void;
+  verifyAndWatchStream: (streamId: string, passwordInput?: string) => boolean;
+  closeLiveStreamViewer: () => void;
+  sendStreamChatMessage: (streamId: string, text: string) => void;
+  sendStreamReaction: (streamId: string, emoji: string, label: string) => void;
+  copyStreamLink: (streamId: string) => void;
+  getStreamStateForSession: (stream: LiveStreamSession) => {
+    table: PokerTableConfig | null;
+    tournament: TournamentItem | null;
+    game: PokerGameState | null;
+    clock: EventClockInstance | null;
+  };
 
   // Multi-Tabling
   openTableSummaries: OpenTableSummary[];
@@ -417,15 +594,26 @@ function normalizeSeatsForViewer(seats: TableSeat[], viewerUserId: string | unde
   });
 }
 
+function getEffectiveStackForTable(table: PokerTableConfig, user: UserProfile | null): number {
+  if (table.isFriendly) {
+    return Math.min(
+      table.startingStack || DEFAULT_FRIENDLY_POINTS,
+      Math.max(table.bigBlind * 10, user?.friendlyPoints ?? DEFAULT_FRIENDLY_POINTS)
+    );
+  }
+  const isTour = table.mode === 'torneo' || table.mode === 'spin_go';
+  if (isTour) {
+    return table.startingStack;
+  }
+  return Math.min(
+    table.startingStack,
+    Math.max(table.bigBlind * 10, user?.pointsBalance ?? table.startingStack)
+  );
+}
+
 function buildSeatsForTable(table: PokerTableConfig, user: UserProfile | null, rotateOffset = 0): TableSeat[] {
   const seats: TableSeat[] = [];
-  const isTour = table.mode === 'torneo' || table.mode === 'spin_go';
-  const humanStack = isTour
-    ? table.startingStack
-    : Math.min(
-        table.startingStack,
-        Math.max(table.bigBlind * 10, user?.pointsBalance ?? table.startingStack)
-      );
+  const humanStack = getEffectiveStackForTable(table, user);
 
   const realMembers: {
     userId: string;
@@ -557,12 +745,7 @@ function createInitialGameState(table: PokerTableConfig, user: UserProfile | nul
     turnSecondsLeft: 25,
     humanPutPointsPreflop: false,
     humanRaisedPreflop: false,
-    handStartHumanStack: isTour
-      ? table.startingStack
-      : Math.min(
-          table.startingStack,
-          Math.max(table.bigBlind * 10, user?.pointsBalance ?? table.startingStack)
-        ),
+    handStartHumanStack: getEffectiveStackForTable(table, user),
     commitmentHash: '',
     allInInsurance: null,
     pendingInsuranceRunout: false,
@@ -588,6 +771,35 @@ function computeTier(leaguePoints: number): LeagueTier {
   return 'Bronce';
 }
 
+function normalizeUserRecord(u: UserProfile): UserProfile {
+  const seedMatch = SEED_COMMUNITY_USERS.find((s) => s.id === u.id);
+  const role: UserRole =
+    seedMatch && (seedMatch.id === 'user-admin-amijares' || seedMatch.id === 'user-admin-bunkerhub' || seedMatch.id === 'user-bunker-club')
+      ? seedMatch.role
+      : u.role === 'admin' || u.role === 'club_privado' || u.role === 'usuario_comun'
+        ? u.role
+        : seedMatch?.role ?? 'usuario_comun';
+  const exempt =
+    seedMatch?.id === 'user-bunker-club'
+      ? true
+      : Boolean(u.clubFeeExempt ?? seedMatch?.clubFeeExempt);
+  return {
+    ...u,
+    password: '',
+    passwordHash: u.passwordHash || seedMatch?.passwordHash,
+    role,
+    friendlyPoints:
+      typeof u.friendlyPoints === 'number' && Number.isFinite(u.friendlyPoints)
+        ? u.friendlyPoints
+        : DEFAULT_FRIENDLY_POINTS,
+    clubFeeExempt: exempt,
+    clubSubscriptionStatus: exempt
+      ? 'exempt'
+      : u.clubSubscriptionStatus ?? (role === 'club_privado' ? 'pending' : 'none'),
+    tierName: normalizeLeagueTier(u.tierName),
+  };
+}
+
 export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [users, setUsers] = useState<UserProfile[]>(() => {
     try {
@@ -595,16 +807,15 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (raw) {
         const parsed = JSON.parse(raw) as UserProfile[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((u) => ({
-            ...u,
-            tierName: normalizeLeagueTier(u.tierName),
-          }));
+          const existingIds = new Set(parsed.map((u) => u.id));
+          const additions = SEED_COMMUNITY_USERS.filter((u) => !existingIds.has(u.id));
+          return [...parsed, ...additions].map(normalizeUserRecord);
         }
       }
     } catch {
       // ignore
     }
-    return [DEFAULT_DEMO_USER];
+    return SEED_COMMUNITY_USERS.map(normalizeUserRecord);
   });
 
   const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
@@ -630,10 +841,13 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const raw = localStorage.getItem(STORAGE_TABLES_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as PokerTableConfig[];
-        // Merge in newly seeded modes (fast_fold, spin_go, club_privado) if missing from older localStorage
+        // Merge in newly seeded modes (fast_fold, spin_go, club_privado, friendly) if missing from older localStorage
         const existingIds = new Set(parsed.map((t) => t.id));
         const additions = INITIAL_TABLES.filter((t) => !existingIds.has(t.id));
-        return [...parsed, ...additions];
+        return [...parsed, ...additions].map((t) => ({
+          ...t,
+          isFriendly: t.isFriendly ?? t.id === 'table-amistosa-amigos',
+        }));
       }
     } catch {
       // ignore
@@ -700,9 +914,21 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const raw = localStorage.getItem(STORAGE_CLUBS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as PrivateClub[];
+        const seedById = new Map(INITIAL_PRIVATE_CLUBS.map((c) => [c.id, c]));
         const existingIds = new Set(parsed.map((c) => c.id));
         const additions = INITIAL_PRIVATE_CLUBS.filter((c) => !existingIds.has(c.id));
-        return [...parsed, ...additions];
+        return [...parsed, ...additions].map((c) => {
+          const seed = seedById.get(c.id);
+          if (seed && seed.id === 'club-bunker-oficial') {
+            return {
+              ...c,
+              requiresPassword: seed.requiresPassword,
+              accessPasswordHash: c.accessPasswordHash || seed.accessPasswordHash,
+              monthlyFeeExempt: true,
+            };
+          }
+          return c;
+        });
       }
     } catch {
       // ignore
@@ -867,6 +1093,99 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
   const [clockAudioMuted, setClockAudioMuted] = useState<boolean>(false);
 
+  const [friends, setFriends] = useState<FriendConnection[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_FRIENDS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as FriendConnection[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'friend-seed-demo-valeria',
+        requesterId: 'user-demo-pro',
+        requesterName: 'Alex Mercer',
+        requesterInitials: 'AM',
+        requesterColor: '#E11D48',
+        recipientId: 'user-valeria-vip',
+        recipientName: 'Valeria Ortiz',
+        recipientInitials: 'VO',
+        recipientColor: '#DB2777',
+        status: 'accepted',
+        createdAt: new Date(Date.now() - 86400_000).toISOString(),
+        updatedAt: new Date(Date.now() - 86400_000).toISOString(),
+      },
+    ];
+  });
+
+  const [directMessages, setDirectMessages] = useState<DirectMessage[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_DMS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as DirectMessage[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'dm-seed-1',
+        senderId: 'user-valeria-vip',
+        senderName: 'Valeria Ortiz',
+        senderInitials: 'VO',
+        senderColor: '#DB2777',
+        recipientId: 'user-demo-pro',
+        text: '¿Listo para una mesa privada o el torneo nocturno hoy?',
+        readByRecipient: false,
+        createdAt: new Date(Date.now() - 1800_000).toISOString(),
+      },
+    ];
+  });
+
+  const [gameInvites, setGameInvites] = useState<GameInvite[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_INVITES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as GameInvite[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  const [liveStreams, setLiveStreams] = useState<LiveStreamSession[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_STREAMS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as LiveStreamSession[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  const [remoteDirectoryProfiles, setRemoteDirectoryProfiles] = useState<PlayerSearchItem[]>([]);
+  const [showFriendsModal, setShowFriendsModal] = useState(false);
+  const [friendsModalTab, setFriendsModalTab] = useState<'friends' | 'messages' | 'requests' | 'search'>('friends');
+  const [activeDmPeerId, setActiveDmPeerId] = useState<string | null>(null);
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
+  const [isStreamHubOpen, setIsStreamHubOpen] = useState(false);
+  const [streamHubTab, setStreamHubTab] = useState<'market' | 'my_games' | 'viewer'>('market');
+  const [preselectedStreamTarget, setPreselectedStreamTarget] = useState<{
+    targetType: 'table' | 'tournament';
+    targetId: string;
+  } | null>(null);
+  const [unlockedStreamIds, setUnlockedStreamIds] = useState<string[]>([]);
+  const pendingStreamInviteRef = useRef<string | null>(extractStreamParamFromUrl());
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(users));
@@ -981,7 +1300,39 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [journalEntries]);
 
-  // Initialize Supabase client inside PokerAppProvider
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_FRIENDS_KEY, JSON.stringify(friends));
+    } catch {
+      // ignore
+    }
+  }, [friends]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_DMS_KEY, JSON.stringify(directMessages.slice(-250)));
+    } catch {
+      // ignore
+    }
+  }, [directMessages]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_INVITES_KEY, JSON.stringify(gameInvites.slice(0, 80)));
+    } catch {
+      // ignore
+    }
+  }, [gameInvites]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_STREAMS_KEY, JSON.stringify(liveStreams.slice(0, 30)));
+    } catch {
+      // ignore
+    }
+  }, [liveStreams]);
+
+  // Initialize Supabase client & hydrate + subscribe Realtime inside PokerAppProvider
   const supabaseClient = useMemo(() => initSupabaseClient(), []);
 
   useEffect(() => {
@@ -994,13 +1345,115 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setRemoteLeaderboard(rows);
         }
       });
+      fetchDirectoryProfilesFromSupabase(supabaseClient).then((dirRows) => {
+        if (active && dirRows) {
+          setRemoteDirectoryProfiles(dirRows);
+        }
+      });
+    };
+
+    const refreshSocialState = () => {
+      const uid = currentUserRef.current?.id;
+      fetchSocialSnapshotFromSupabase(uid, supabaseClient).then((soc) => {
+        if (!active || !soc) return;
+        if (soc.friends) {
+          setFriends((prev) => {
+            const byId = new Map(prev.map((f) => [f.id, f]));
+            for (const f of soc.friends!) byId.set(f.id, f);
+            return Array.from(byId.values());
+          });
+        }
+        if (soc.directMessages) {
+          setDirectMessages((prev) => {
+            const byId = new Map(prev.map((m) => [m.id, m]));
+            for (const m of soc.directMessages!) byId.set(m.id, m);
+            return Array.from(byId.values())
+              .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+              .slice(-250);
+          });
+        }
+        if (soc.gameInvites) {
+          setGameInvites((prev) => {
+            const byId = new Map(prev.map((inv) => [inv.id, inv]));
+            for (const inv of soc.gameInvites!) byId.set(inv.id, inv);
+            return Array.from(byId.values())
+              .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+              .slice(0, 80);
+          });
+        }
+        if (soc.liveStreams) {
+          setLiveStreams((prev) => {
+            const byId = new Map(prev.map((s) => [s.id, s]));
+            for (const s of soc.liveStreams!) byId.set(s.id, s);
+            return Array.from(byId.values()).sort(
+              (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
+            );
+          });
+        }
+      });
+    };
+
+    const refreshSharedCatalogs = () => {
+      fetchAppSnapshotFromSupabase(supabaseClient).then((snap) => {
+        if (!active || !snap) return;
+        if (snap.tables) {
+          setTables((prev) => {
+            const seedIds = new Set(INITIAL_TABLES.map((t) => t.id));
+            const remoteIds = new Set(snap.tables!.map((t) => t.id));
+            const localUnsynced = prev.filter((t) => seedIds.has(t.id) && !remoteIds.has(t.id));
+            return [...snap.tables!, ...localUnsynced];
+          });
+        }
+        if (snap.tournaments) {
+          const uid = currentUserRef.current?.id;
+          setTournaments(
+            snap.tournaments.map((t) => ({
+              ...t,
+              joinedByUser: uid ? Boolean(t.registeredUsers?.some((m) => m.userId === uid)) : false,
+            }))
+          );
+        }
+        if (snap.leagues) setLeagues(snap.leagues);
+        if (snap.clubs) setPrivateClubs(snap.clubs);
+        if (snap.clocks) {
+          setEventClocks(snap.clocks);
+          setFocusedClockId((cur) => cur ?? snap.clocks![0]?.id ?? null);
+        }
+        if (snap.roomStates) {
+          const viewerId = currentUserRef.current?.id;
+          setSessionsMap((prev) => {
+            const merged = { ...prev };
+            for (const [tid, st] of Object.entries(snap.roomStates!)) {
+              if (!dirtySyncTablesRef.current.has(tid) && st && Array.isArray(st.seats)) {
+                merged[tid] = {
+                  ...st,
+                  seats: normalizeSeatsForViewer(st.seats, viewerId),
+                };
+              }
+            }
+            return merged;
+          });
+        }
+      });
     };
 
     refreshLeaderboard();
+    refreshSharedCatalogs();
+    refreshSocialState();
 
     const unsubscribe = subscribeToPokerRealtime(supabaseClient, {
       onProfilesChange: refreshLeaderboard,
       onHandsChange: refreshLeaderboard,
+      onTablesChange: refreshSharedCatalogs,
+      onTournamentsChange: refreshSharedCatalogs,
+      onLeaguesChange: refreshSharedCatalogs,
+      onClubsChange: refreshSharedCatalogs,
+      onClocksChange: refreshSharedCatalogs,
+      onRoomStatesChange: refreshSharedCatalogs,
+      onFriendshipsChange: refreshSocialState,
+      onDirectMessagesChange: refreshSocialState,
+      onGameInvitesChange: refreshSocialState,
+      onLiveStreamsChange: refreshSocialState,
     });
 
     return () => {
@@ -1008,6 +1461,34 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       unsubscribe();
     };
   }, [supabaseClient]);
+
+  // Hydrate private user preferences, journal entries, and season rewards on user switch
+  useEffect(() => {
+    if (!supabaseClient || !currentUserId) return;
+    let active = true;
+    fetchUserPrivateSnapshotFromSupabase(currentUserId, supabaseClient).then((snap) => {
+      if (!active || !snap) return;
+      if (snap.preferences) {
+        setPreferences((prev) => ({
+          ...prev,
+          ...snap.preferences,
+          hotkeys: {
+            ...prev.hotkeys,
+            ...(snap.preferences?.hotkeys ?? {}),
+          },
+          avatarCustomization: {
+            ...prev.avatarCustomization,
+            ...(snap.preferences?.avatarCustomization ?? {}),
+          },
+        }));
+      }
+      if (snap.journalEntries) setJournalEntries(snap.journalEntries);
+      if (snap.seasonRewards) setSeasonRewards(snap.seasonRewards);
+    });
+    return () => {
+      active = false;
+    };
+  }, [supabaseClient, currentUserId]);
 
   const pushNotification = useCallback(
     (title: string, message: string, type: AppNotification['type'] = 'info') => {
@@ -1036,35 +1517,83 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
   const updatePreferences = useCallback((patch: Partial<TablePreferences>) => {
-    setPreferences((prev) => ({ ...prev, ...patch }));
+    setPreferences((prev) => {
+      const next = { ...prev, ...patch };
+      const uid = currentUserRef.current?.id;
+      if (uid) void syncPreferencesToSupabase(uid, next);
+      return next;
+    });
   }, []);
 
   const login = useCallback(
-    async (email: string, password: string): Promise<boolean> => {
+    async (identifier: string, password: string): Promise<boolean> => {
       setIsAuthLoading(true);
       setAuthError(null);
-      await new Promise((r) => setTimeout(r, 300));
-      const cleanEmail = email.trim().toLowerCase();
-      const found = users.find((u) => u.email.toLowerCase() === cleanEmail);
-      if (!found || found.password !== password) {
-        setAuthError('Credenciales incorrectas. Verifica tu correo y contraseña.');
+      await new Promise((r) => setTimeout(r, 240));
+      const clean = identifier.trim();
+      const cleanLower = clean.toLowerCase();
+      if (!clean || !password) {
+        setAuthError('Introduce tu usuario o correo electrónico y contraseña.');
         setIsAuthLoading(false);
         return false;
       }
-      setCurrentUserId(found.id);
+
+      let found = users.find(
+        (u) => u.email.toLowerCase() === cleanLower || u.username.toLowerCase() === cleanLower
+      );
+      const candidateHash = await hashPasswordSha256(password);
+
+      let authenticatedUser: UserProfile | null = null;
+      if (found) {
+        const hashMatches = Boolean(found.passwordHash && found.passwordHash === candidateHash);
+        const legacyPlainMatches = Boolean(!found.passwordHash && found.password && found.password === password);
+        if (hashMatches || legacyPlainMatches) {
+          authenticatedUser = { ...found, password: '', passwordHash: found.passwordHash || candidateHash };
+        }
+      }
+
+      if (!authenticatedUser) {
+        const remoteProfile = await loginUserInSupabase(clean, password);
+        if (remoteProfile) {
+          authenticatedUser = normalizeUserRecord(remoteProfile);
+          setUsers((prev) => [
+            authenticatedUser!,
+            ...prev.filter((u) => u.id !== authenticatedUser!.id),
+          ]);
+        }
+      }
+
+      if (!authenticatedUser) {
+        setAuthError('Credenciales incorrectas. Verifica tu usuario/correo y contraseña.');
+        setIsAuthLoading(false);
+        return false;
+      }
+
+      setCurrentUserId(authenticatedUser.id);
       setIsAuthLoading(false);
       soundEngine.playNotification();
-      pushNotification('Sesión iniciada', `Bienvenido a la mesa, ${found.username}.`, 'success');
+      pushNotification(
+        'Sesión iniciada',
+        `Bienvenido a la mesa, ${authenticatedUser.username}.`,
+        'success'
+      );
       return true;
     },
     [users, pushNotification]
   );
 
   const register = useCallback(
-    async (username: string, email: string, password: string, avatarColor?: string): Promise<boolean> => {
+    async (
+      username: string,
+      email: string,
+      password: string,
+      avatarColor?: string,
+      role: 'usuario_comun' | 'club_privado' = 'usuario_comun',
+      payNowWithPoints = false
+    ): Promise<boolean> => {
       setIsAuthLoading(true);
       setAuthError(null);
-      await new Promise((r) => setTimeout(r, 340));
+      await new Promise((r) => setTimeout(r, 320));
 
       const cleanName = username.trim();
       const cleanEmail = email.trim().toLowerCase();
@@ -1084,20 +1613,46 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsAuthLoading(false);
         return false;
       }
-      if (users.some((u) => u.email.toLowerCase() === cleanEmail)) {
-        setAuthError('Ya existe una cuenta registrada con este correo.');
+      if (
+        users.some(
+          (u) =>
+            u.email.toLowerCase() === cleanEmail || u.username.toLowerCase() === cleanName.toLowerCase()
+        )
+      ) {
+        setAuthError('Ya existe una cuenta registrada con este usuario o correo.');
         setIsAuthLoading(false);
         return false;
       }
 
+      const safeRole: 'usuario_comun' | 'club_privado' =
+        role === 'club_privado' ? 'club_privado' : 'usuario_comun';
+      const passwordHash = await hashPasswordSha256(password);
+      const initialRealPoints = 15000;
+      const activateNow = safeRole === 'club_privado' && payNowWithPoints;
+      const nextRealPoints = activateNow
+        ? initialRealPoints - CLUB_PRIVADO_MONTHLY_FEE_POINTS
+        : initialRealPoints;
+      const paidUntil = activateNow
+        ? new Date(Date.now() + 30 * 86400_000).toISOString()
+        : undefined;
+
+      const userId = `user-${Date.now()}`;
       const newUser: UserProfile = {
-        id: `user-${Date.now()}`,
+        id: userId,
         username: cleanName,
         email: cleanEmail,
-        password,
+        password: '',
+        passwordHash,
+        role: safeRole,
+        friendlyPoints: DEFAULT_FRIENDLY_POINTS,
+        clubFeeExempt: false,
+        clubSubscriptionStatus:
+          safeRole === 'club_privado' ? (activateNow ? 'active' : 'pending') : 'none',
+        clubSubscriptionMethod: activateNow ? 'points' : undefined,
+        clubSubscriptionPaidUntil: paidUntil,
         avatarColor: avatarColor ?? AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)],
         avatarInitials: makeInitials(cleanName),
-        pointsBalance: 15000,
+        pointsBalance: nextRealPoints,
         leaguePoints: 1200,
         quickPoints: 600,
         tournamentPoints: 600,
@@ -1124,7 +1679,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           quickHandsWon: 0,
           tournamentHandsPlayed: 0,
           tournamentHandsWon: 0,
-          pointsHistory: [{ hand: 0, balance: 15000, mode: 'mesa_libre' }],
+          pointsHistory: [{ hand: 0, balance: nextRealPoints, mode: 'mesa_libre' }],
           recentHands: [],
           sessionHistory: [],
         },
@@ -1133,9 +1688,31 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setUsers((prev) => [...prev, newUser]);
       setCurrentUserId(newUser.id);
       setIsAuthLoading(false);
-      syncProfileToSupabase(newUser);
+      void syncProfileToSupabase(newUser);
+      if (activateNow && paidUntil) {
+        const payment: ClubSubscriptionPayment = {
+          id: `sub-${Date.now()}`,
+          userId: newUser.id,
+          paymentMethod: 'points',
+          amountPoints: CLUB_PRIVADO_MONTHLY_FEE_POINTS,
+          amountUsd: 0,
+          periodMonths: 1,
+          status: 'completed',
+          paidUntil,
+          createdAt: new Date().toISOString(),
+        };
+        void insertClubSubscriptionToSupabase(payment);
+      }
       soundEngine.playWin();
-      pushNotification('Cuenta creada', 'Recibiste 15,000 puntos iniciales para competir.', 'success');
+      pushNotification(
+        'Cuenta creada',
+        safeRole === 'club_privado'
+          ? activateNow
+            ? `Club Privado activado (${nextRealPoints.toLocaleString('es-ES')} pts reales) + 20,000 pts amistosos.`
+            : 'Cuenta Club Privado creada. Activa tu cuota mensual en Clubes o Perfil para organizar torneos y clubes.'
+          : 'Recibiste 15,000 pts reales y 20,000 pts amistosos para jugar con amigos.',
+        'success'
+      );
       return true;
     },
     [users, pushNotification]
@@ -1147,12 +1724,16 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     await new Promise((r) => setTimeout(r, 220));
     const demoExists = users.find((u) => u.id === DEFAULT_DEMO_USER.id);
     if (!demoExists) {
-      setUsers((prev) => [DEFAULT_DEMO_USER, ...prev]);
+      setUsers((prev) => [normalizeUserRecord(DEFAULT_DEMO_USER), ...prev]);
     }
     setCurrentUserId(DEFAULT_DEMO_USER.id);
     setIsAuthLoading(false);
     soundEngine.playNotification();
-    pushNotification('Acceso Pro activado', 'Has ingresado como Alex Mercer con 24,500 pts.', 'success');
+    pushNotification(
+      'Acceso Jugador Demo',
+      'Ingresaste como Alex Mercer (24,500 pts reales · 20,000 pts amistosos).',
+      'success'
+    );
   }, [users, pushNotification]);
 
   const logout = useCallback(() => {
@@ -1174,7 +1755,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             avatarColor,
             avatarInitials: makeInitials(cleanName),
           };
-          syncProfileToSupabase(updated);
+          void syncProfileToSupabase(updated);
           return updated;
         })
       );
@@ -1200,13 +1781,167 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ],
           },
         };
-        syncProfileToSupabase(updated);
+        void syncProfileToSupabase(updated);
         return updated;
       })
     );
     soundEngine.playChipStack();
-    pushNotification('Recarga de puntos', '+10,000 puntos añadidos a tu reserva.', 'success');
+    pushNotification('Recarga de Puntos Reales', '+10,000 puntos reales añadidos a tu reserva.', 'success');
   }, [currentUserId, pushNotification]);
+
+  const resetFriendlyPoints = useCallback(() => {
+    if (!currentUserId) return;
+    setUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== currentUserId) return u;
+        const updated: UserProfile = {
+          ...u,
+          friendlyPoints: DEFAULT_FRIENDLY_POINTS,
+        };
+        void syncProfileToSupabase(updated);
+        return updated;
+      })
+    );
+    soundEngine.playChipStack();
+    pushNotification(
+      'Puntos Amistosos Restablecidos',
+      `Saldo amistoso restaurado a ${DEFAULT_FRIENDLY_POINTS.toLocaleString('es-ES')} pts (sin afectar tus puntos reales).`,
+      'info'
+    );
+  }, [currentUserId, pushNotification]);
+
+  const payClubMonthlyFee = useCallback(
+    async (method: ClubPaymentMethod, referenceCode?: string): Promise<boolean> => {
+      const user = currentUserRef.current;
+      if (!user) return false;
+      if (user.role !== 'club_privado' && user.role !== 'admin') {
+        pushNotification('Rol requerido', 'Solo las cuentas Club Privado pagan cuota mensual.', 'warning');
+        return false;
+      }
+      if (isClubFeeExemptUser(user)) {
+        pushNotification(
+          'Cuenta Exenta',
+          `${user.username} está exento de pagar cuota mensual de Club Privado.`,
+          'info'
+        );
+        return true;
+      }
+      if (method === 'points' && user.pointsBalance < CLUB_PRIVADO_MONTHLY_FEE_POINTS) {
+        pushNotification(
+          'Puntos reales insuficientes',
+          `Necesitas ${CLUB_PRIVADO_MONTHLY_FEE_POINTS.toLocaleString('es-ES')} pts reales para pagar la cuota mensual o selecciona pago con dinero real ($${CLUB_PRIVADO_MONTHLY_FEE_USD} USD).`,
+          'error'
+        );
+        return false;
+      }
+
+      const paidUntil = new Date(Date.now() + 30 * 86400_000).toISOString();
+      const ref =
+        referenceCode?.trim() ||
+        (method === 'real_money'
+          ? `USD-${Date.now().toString(36).toUpperCase()}`
+          : `PTS-${Date.now().toString(36).toUpperCase()}`);
+
+      setUsers((prev) =>
+        prev.map((u) => {
+          if (u.id !== user.id) return u;
+          const nextReal =
+            method === 'points'
+              ? Math.max(0, u.pointsBalance - CLUB_PRIVADO_MONTHLY_FEE_POINTS)
+              : u.pointsBalance;
+          const updated: UserProfile = {
+            ...u,
+            pointsBalance: nextReal,
+            clubSubscriptionStatus: 'active',
+            clubSubscriptionMethod: method,
+            clubSubscriptionPaidUntil: paidUntil,
+            stats: {
+              ...u.stats,
+              pointsHistory:
+                method === 'points'
+                  ? [
+                      ...u.stats.pointsHistory.slice(-29),
+                      { hand: u.stats.handsPlayed, balance: nextReal, mode: 'club_privado' },
+                    ]
+                  : u.stats.pointsHistory,
+            },
+          };
+          void syncProfileToSupabase(updated);
+          return updated;
+        })
+      );
+
+      const payment: ClubSubscriptionPayment = {
+        id: `csub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        userId: user.id,
+        paymentMethod: method === 'real_money' ? 'real_money' : 'points',
+        amountPoints: method === 'points' ? CLUB_PRIVADO_MONTHLY_FEE_POINTS : 0,
+        amountUsd: method === 'real_money' ? CLUB_PRIVADO_MONTHLY_FEE_USD : 0,
+        periodMonths: 1,
+        status: 'completed',
+        referenceCode: ref,
+        paidUntil,
+        createdAt: new Date().toISOString(),
+      };
+      void insertClubSubscriptionToSupabase(payment);
+
+      soundEngine.playWin();
+      pushNotification(
+        'Cuota Mensual Club Privado Activa',
+        method === 'points'
+          ? `Pagados ${CLUB_PRIVADO_MONTHLY_FEE_POINTS.toLocaleString('es-ES')} pts reales. Membresía activa por 30 días.`
+          : `Pago en dinero real ($${CLUB_PRIVADO_MONTHLY_FEE_USD} USD · Ref ${ref}) confirmado por 30 días.`,
+        'success'
+      );
+      return true;
+    },
+    [pushNotification]
+  );
+
+  const adminUpdateUserAccount = useCallback(
+    (
+      targetUserId: string,
+      patch: {
+        role?: UserRole;
+        clubFeeExempt?: boolean;
+        clubSubscriptionStatus?: UserProfile['clubSubscriptionStatus'];
+        resetFriendlyPoints?: boolean;
+      }
+    ) => {
+      const actor = currentUserRef.current;
+      if (!actor || actor.role !== 'admin') {
+        pushNotification('Acceso Denegado', 'Solo los administradores pueden modificar roles y exenciones.', 'error');
+        return;
+      }
+      setUsers((prev) =>
+        prev.map((u) => {
+          if (u.id !== targetUserId) return u;
+          const nextRole = patch.role ?? u.role;
+          const nextExempt = patch.clubFeeExempt !== undefined ? patch.clubFeeExempt : Boolean(u.clubFeeExempt);
+          const nextSubStatus = nextExempt
+            ? 'exempt'
+            : patch.clubSubscriptionStatus ??
+              (nextRole === 'club_privado'
+                ? u.clubSubscriptionStatus === 'active'
+                  ? 'active'
+                  : 'pending'
+                : 'none');
+          const updated: UserProfile = {
+            ...u,
+            role: nextRole,
+            clubFeeExempt: nextExempt,
+            clubSubscriptionStatus: nextSubStatus,
+            friendlyPoints: patch.resetFriendlyPoints ? DEFAULT_FRIENDLY_POINTS : u.friendlyPoints,
+          };
+          void syncProfileToSupabase(updated);
+          return updated;
+        })
+      );
+      soundEngine.playNotification();
+      pushNotification('Cuenta Actualizada (Admin)', 'Permisos y estado de cuenta actualizados.', 'success');
+    },
+    [pushNotification]
+  );
 
   // Keep human seat identity synced across open tables for the current viewer
   useEffect(() => {
@@ -1234,7 +1969,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 hud: buildBaselineHud(currentUser.id, true, currentUser),
                 points:
                   st.phase === 'waiting'
-                    ? Math.min(tbl.startingStack, Math.max(tbl.bigBlind * 10, currentUser.pointsBalance))
+                    ? getEffectiveStackForTable(tbl, currentUser)
                     : s.points,
               };
             }
@@ -1281,6 +2016,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const user = currentUserRef.current;
       if (!user || !humanSeatAfter) return;
 
+      const isFriendlyMatch = Boolean(table.isFriendly);
       const isTourMode = table.mode === 'torneo' || table.mode === 'spin_go';
       const humanWon = winners.some((w) => w.id === user.id);
       const isSplit = winners.length > 1 && humanWon;
@@ -1288,16 +2024,21 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       // Bubble Protection in tournaments: if human busts with 0 points, refund entry points once!
       let bubbleRefundApplied = false;
-      if (isTourMode && table.bubbleProtection && humanSeatAfter.points === 0 && !humanWon) {
+      if (isTourMode && !isFriendlyMatch && table.bubbleProtection && humanSeatAfter.points === 0 && !humanWon) {
         deltaPoints += table.entryPoints;
         bubbleRefundApplied = true;
       }
 
-      // In Sit & Go / Tournaments, tournament chips stay on the table; only reserve changes on bounties, insurance, bubble refund, or ITM payouts
-      const reserveDelta = isTourMode
-        ? bountyEarned + insuranceRefund + (bubbleRefundApplied ? table.entryPoints : 0)
-        : deltaPoints;
+      // Friendly matches ONLY adjust friendlyPoints and NEVER affect real points or competitive league points!
+      const reserveDelta = isFriendlyMatch
+        ? 0
+        : isTourMode
+          ? bountyEarned + insuranceRefund + (bubbleRefundApplied ? table.entryPoints : 0)
+          : deltaPoints;
       const newBalance = Math.max(0, user.pointsBalance + reserveDelta);
+      const newFriendlyPoints = isFriendlyMatch
+        ? Math.max(0, (user.friendlyPoints ?? DEFAULT_FRIENDLY_POINTS) + deltaPoints)
+        : user.friendlyPoints ?? DEFAULT_FRIENDLY_POINTS;
 
       const evalHuman =
         humanSeatAfter.cards.length >= 2 && finalState.communityCards.length >= 3
@@ -1310,8 +2051,9 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ? 'ganador'
           : 'perdedor';
 
-      const potBreakdownLabel =
-        finalState.potSlices.length > 1
+      const potBreakdownLabel = isFriendlyMatch
+        ? `Mesa Amistosa · Bote (${finalState.pot.toLocaleString('es-ES')} pts amistosos)`
+        : finalState.potSlices.length > 1
           ? `${finalState.potSlices.length} botes (${finalState.potSlices.map((s) => `${s.label}: ${s.amount}`).join(' · ')})`
           : `Bote Principal (${finalState.pot.toLocaleString('es-ES')} pts)`;
 
@@ -1319,7 +2061,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         id: `hand-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         handNumber: finalState.handNumber,
         timestamp: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
-        tableName: table.name,
+        tableName: isFriendlyMatch ? `${table.name} (Amistosa)` : table.name,
         variant: table.variant,
         mode: table.mode,
         holeCards: humanSeatAfter.cards,
@@ -1338,34 +2080,66 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const multiplier = matchedLeague?.multiplier ?? 1.0;
 
       const isTournament = table.mode === 'torneo' || table.mode === 'spin_go';
-      const baseDelta = humanWon ? Math.round(55 * multiplier) : deltaPoints >= 0 ? 12 : -14;
+      const baseDelta = isFriendlyMatch
+        ? 0
+        : humanWon
+          ? Math.round(55 * multiplier)
+          : deltaPoints >= 0
+            ? 12
+            : -14;
       const quickDelta = isTournament ? 0 : baseDelta;
       const tourDelta = isTournament ? Math.round(baseDelta * 1.35) : 0;
+
+      const linkedTournament = table.id.startsWith('tour-table-')
+        ? tournamentsRef.current.find((t) => `tour-table-${t.id}` === table.id)
+        : undefined;
+      const resolvedTourFormat: TournamentFormat | null = isTournament
+        ? linkedTournament?.format ??
+          (table.mode === 'spin_go'
+            ? 'Spin & Go 3-Max'
+            : (table.createdBy as TournamentFormat))
+        : null;
 
       setUsers((prevUsers) =>
         prevUsers.map((u) => {
           if (u.id !== user.id) return u;
           const nextHands = u.stats.handsPlayed + 1;
-          const nextQuickPts = Math.max(200, u.quickPoints + quickDelta);
-          const nextTourPts = Math.max(200, u.tournamentPoints + tourDelta);
-          const nextLeaguePts = nextQuickPts + nextTourPts;
+          const nextQuickPts = isFriendlyMatch ? u.quickPoints : Math.max(200, u.quickPoints + quickDelta);
+          const nextTourPts = isFriendlyMatch ? u.tournamentPoints : Math.max(200, u.tournamentPoints + tourDelta);
+          const nextLeaguePts = isFriendlyMatch ? u.leaguePoints : nextQuickPts + nextTourPts;
+          const baseWeekly = u.stats.weeklyPoints ?? Math.round(u.leaguePoints * 0.34);
+          const nextWeeklyPts = isFriendlyMatch
+            ? baseWeekly
+            : Math.max(100, baseWeekly + quickDelta + tourDelta);
+          const nextFormatMap = { ...(u.stats.tournamentPointsByFormat ?? {}) };
+          if (!isFriendlyMatch && isTournament && resolvedTourFormat) {
+            nextFormatMap[resolvedTourFormat] = Math.max(
+              0,
+              (nextFormatMap[resolvedTourFormat] ?? 0) + Math.max(10, tourDelta)
+            );
+          }
 
-          const nextStreak = humanWon ? u.stats.currentWinStreak + 1 : 0;
+          const nextStreak = isFriendlyMatch ? u.stats.currentWinStreak : humanWon ? u.stats.currentWinStreak + 1 : 0;
           const nextBestStreak = Math.max(u.stats.bestWinStreak, nextStreak);
 
           const nextBestScore =
-            evalHuman && evalHuman.score > u.stats.bestHandScore ? evalHuman.score : u.stats.bestHandScore;
+            !isFriendlyMatch && evalHuman && evalHuman.score > u.stats.bestHandScore
+              ? evalHuman.score
+              : u.stats.bestHandScore;
           const nextBestName =
-            evalHuman && evalHuman.score > u.stats.bestHandScore ? evalHuman.name : u.stats.bestHandName;
+            !isFriendlyMatch && evalHuman && evalHuman.score > u.stats.bestHandScore
+              ? evalHuman.name
+              : u.stats.bestHandName;
 
           const updated: UserProfile = {
             ...u,
             pointsBalance: newBalance,
+            friendlyPoints: newFriendlyPoints,
             quickPoints: nextQuickPts,
             tournamentPoints: nextTourPts,
             leaguePoints: nextLeaguePts,
             tierName: computeTier(nextLeaguePts),
-            xp: (u.xp ?? 400) + (humanWon ? 45 : 15),
+            xp: (u.xp ?? 400) + (isFriendlyMatch ? 5 : humanWon ? 45 : 15),
             stats: {
               ...u.stats,
               handsPlayed: nextHands,
@@ -1374,9 +2148,10 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               showdownsWon: u.stats.showdownsWon + (reachedShowdown && humanWon ? 1 : 0),
               vpipHands: u.stats.vpipHands + (finalState.humanPutPointsPreflop ? 1 : 0),
               pfrHands: u.stats.pfrHands + (finalState.humanRaisedPreflop ? 1 : 0),
-              biggestPotWon: humanWon
-                ? Math.max(u.stats.biggestPotWon, finalState.pot)
-                : u.stats.biggestPotWon,
+              biggestPotWon:
+                !isFriendlyMatch && humanWon
+                  ? Math.max(u.stats.biggestPotWon, finalState.pot)
+                  : u.stats.biggestPotWon,
               bestHandName: nextBestName,
               bestHandScore: nextBestScore,
               currentWinStreak: nextStreak,
@@ -1385,54 +2160,63 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               quickHandsWon: u.stats.quickHandsWon + (!isTournament && humanWon ? 1 : 0),
               tournamentHandsPlayed: u.stats.tournamentHandsPlayed + (isTournament ? 1 : 0),
               tournamentHandsWon: u.stats.tournamentHandsWon + (isTournament && humanWon ? 1 : 0),
+              weeklyPoints: nextWeeklyPts,
+              tournamentPointsByFormat: nextFormatMap,
               tournamentsWon:
                 u.stats.tournamentsWon +
-                (isTournament && humanWon && finalState.seats.filter((s) => !s.isHuman && s.points === 0).length >= 1
+                (!isFriendlyMatch &&
+                isTournament &&
+                humanWon &&
+                finalState.seats.filter((s) => !s.isHuman && s.points === 0).length >= 1
                   ? 1
                   : 0),
-              pointsHistory: [
-                ...u.stats.pointsHistory.slice(-29),
-                { hand: nextHands, balance: newBalance, mode: table.mode },
-              ],
+              pointsHistory: isFriendlyMatch
+                ? u.stats.pointsHistory
+                : [
+                    ...u.stats.pointsHistory.slice(-29),
+                    { hand: nextHands, balance: newBalance, mode: table.mode },
+                  ],
               recentHands: [record, ...u.stats.recentHands].slice(0, 25),
-              sessionHistory: (() => {
-                const now = new Date();
-                const dayKey = now.toISOString().slice(0, 10);
-                const dateLabel = now.toLocaleDateString('es-ES', {
-                  day: '2-digit',
-                  month: 'short',
-                });
-                const sessionId = `sess-${dayKey}-${table.mode}`;
-                const existing = [...(u.stats.sessionHistory ?? [])];
-                const idx = existing.findIndex((s) => s.id === sessionId);
-                if (idx >= 0) {
-                  const cur = existing[idx];
-                  existing[idx] = {
-                    ...cur,
-                    handsPlayed: cur.handsPlayed + 1,
-                    handsWon: cur.handsWon + (humanWon ? 1 : 0),
-                    netPoints: cur.netPoints + deltaPoints,
-                  };
-                  return existing.slice(-12);
-                }
-                return [
-                  ...existing,
-                  {
-                    id: sessionId,
-                    sessionLabel: `Sesión ${existing.length + 1}`,
-                    dateLabel,
-                    handsPlayed: 1,
-                    handsWon: humanWon ? 1 : 0,
-                    netPoints: deltaPoints,
-                    mode: table.mode,
-                  },
-                ].slice(-12);
-              })(),
+              sessionHistory: isFriendlyMatch
+                ? u.stats.sessionHistory
+                : (() => {
+                    const now = new Date();
+                    const dayKey = now.toISOString().slice(0, 10);
+                    const dateLabel = now.toLocaleDateString('es-ES', {
+                      day: '2-digit',
+                      month: 'short',
+                    });
+                    const sessionId = `sess-${dayKey}-${table.mode}`;
+                    const existing = [...(u.stats.sessionHistory ?? [])];
+                    const idx = existing.findIndex((s) => s.id === sessionId);
+                    if (idx >= 0) {
+                      const cur = existing[idx];
+                      existing[idx] = {
+                        ...cur,
+                        handsPlayed: cur.handsPlayed + 1,
+                        handsWon: cur.handsWon + (humanWon ? 1 : 0),
+                        netPoints: cur.netPoints + deltaPoints,
+                      };
+                      return existing.slice(-12);
+                    }
+                    return [
+                      ...existing,
+                      {
+                        id: sessionId,
+                        sessionLabel: `Sesión ${existing.length + 1}`,
+                        dateLabel,
+                        handsPlayed: 1,
+                        handsWon: humanWon ? 1 : 0,
+                        netPoints: deltaPoints,
+                        mode: table.mode,
+                      },
+                    ].slice(-12);
+                  })(),
             },
           };
 
-          syncProfileToSupabase(updated);
-          recordHandToSupabase(updated.id, record);
+          void syncProfileToSupabase(updated);
+          void recordHandToSupabase(updated.id, record);
           return updated;
         })
       );
@@ -1447,31 +2231,33 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         );
       }
 
-      // Real-time update for rival players
-      setRivals((prevRivals) =>
-        prevRivals.map((r) => {
-          const wonThisHand = winners.some((w) => w.id === r.id);
-          const delta = wonThisHand ? 42 : Math.random() > 0.55 ? 9 : -7;
-          const nextQuick = isTournament ? r.quickPoints : Math.max(400, r.quickPoints + delta);
-          const nextTour = isTournament ? Math.max(400, r.tournamentPoints + delta) : r.tournamentPoints;
-          const nextLp = nextQuick + nextTour;
-          const nextStreak = wonThisHand ? r.currentWinStreak + 1 : 0;
+      if (!isFriendlyMatch) {
+        // Real-time update for rival players only on competitive tables
+        setRivals((prevRivals) =>
+          prevRivals.map((r) => {
+            const wonThisHand = winners.some((w) => w.id === r.id);
+            const delta = wonThisHand ? 42 : Math.random() > 0.55 ? 9 : -7;
+            const nextQuick = isTournament ? r.quickPoints : Math.max(400, r.quickPoints + delta);
+            const nextTour = isTournament ? Math.max(400, r.tournamentPoints + delta) : r.tournamentPoints;
+            const nextLp = nextQuick + nextTour;
+            const nextStreak = wonThisHand ? r.currentWinStreak + 1 : 0;
 
-          return {
-            ...r,
-            quickPoints: nextQuick,
-            tournamentPoints: nextTour,
-            leaguePoints: nextLp,
-            pointsBalance: Math.max(2000, r.pointsBalance + (wonThisHand ? finalState.pot : -120)),
-            handsPlayed: r.handsPlayed + 1,
-            quickHandsWon: r.quickHandsWon + (!isTournament && wonThisHand ? 1 : 0),
-            currentWinStreak: nextStreak,
-            bestWinStreak: Math.max(r.bestWinStreak, nextStreak),
-            tierName: computeTier(nextLp),
-            trend: delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat',
-          };
-        })
-      );
+            return {
+              ...r,
+              quickPoints: nextQuick,
+              tournamentPoints: nextTour,
+              leaguePoints: nextLp,
+              pointsBalance: Math.max(2000, r.pointsBalance + (wonThisHand ? finalState.pot : -120)),
+              handsPlayed: r.handsPlayed + 1,
+              quickHandsWon: r.quickHandsWon + (!isTournament && wonThisHand ? 1 : 0),
+              currentWinStreak: nextStreak,
+              bestWinStreak: Math.max(r.bestWinStreak, nextStreak),
+              tierName: computeTier(nextLp),
+              trend: delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat',
+            };
+          })
+        );
+      }
     },
     [pushNotification]
   );
@@ -1856,17 +2642,25 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
 
         if (seat.isHuman) {
-          const available = user ? Math.max(0, user.pointsBalance) : seat.points;
-          const stack = isTourMode
-            ? seat.points
-            : table.mode === 'fast_fold'
-              ? Math.min(table.startingStack, Math.max(effBb * 10, available))
-              : seat.points >= effBb
-                ? seat.points
-                : Math.min(table.startingStack, available);
+          const available = user
+            ? table.isFriendly
+              ? Math.max(0, user.friendlyPoints ?? DEFAULT_FRIENDLY_POINTS)
+              : Math.max(0, user.pointsBalance)
+            : seat.points;
+          const stack = table.isFriendly
+            ? seat.points >= effBb
+              ? seat.points
+              : DEFAULT_FRIENDLY_POINTS
+            : isTourMode
+              ? seat.points
+              : table.mode === 'fast_fold'
+                ? Math.min(table.startingStack, Math.max(effBb * 10, available))
+                : seat.points >= effBb
+                  ? seat.points
+                  : Math.min(table.startingStack, available);
           return {
             ...seat,
-            points: stack > 0 ? stack : table.startingStack,
+            points: stack > 0 ? stack : table.isFriendly ? DEFAULT_FRIENDLY_POINTS : table.startingStack,
             currentBet: 0,
             totalBetInHand: 0,
             cards: [],
@@ -2429,8 +3223,8 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           nextCommunity.length < 5 &&
           !prev.allInInsurance;
 
-        // Offer All-In Insurance before running out remaining cards!
-        if (humanAllInAndActive && pot >= prev.effectiveBigBlind * 4 && humanSeat && humanSeat.points >= 0) {
+        // Offer All-In Insurance before running out remaining cards (skip on friendly tables so real points are never touched)
+        if (!table.isFriendly && humanAllInAndActive && pot >= prev.effectiveBigBlind * 4 && humanSeat && humanSeat.points >= 0) {
           const cost = Math.max(25, Math.round(pot * 0.12));
           const comp = Math.round(pot * 0.7);
           const userBalance = currentUserRef.current?.pointsBalance ?? 0;
@@ -2821,6 +3615,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setTables((prevTables) =>
       prevTables.map((t) => (t.id === tid ? updatedTable : t))
     );
+    void upsertTableToSupabase(updatedTable);
     syncBusRef.current?.emit({
       type: 'TABLE_UPSERT',
       senderTabId: TAB_CLIENT_ID,
@@ -3008,10 +3803,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const isMidHand = existing.phase !== 'waiting' && existing.phase !== 'showdown';
       const botIndex = existing.seats.findIndex((s) => !s.isRealPlayer);
       const nextSeats = [...existing.seats];
-      const userStack =
-        updatedTable.mode === 'torneo' || updatedTable.mode === 'spin_go'
-          ? updatedTable.startingStack
-          : Math.min(updatedTable.startingStack, Math.max(updatedTable.bigBlind * 10, user.pointsBalance));
+      const userStack = getEffectiveStackForTable(updatedTable, user);
 
       if (nextSeats.length < updatedTable.maxPlayers) {
         nextSeats.push({
@@ -3164,6 +3956,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       prizePoolPoints,
     };
     setTables((prev) => prev.map((t) => (t.id === table.id ? updatedTable : t)));
+    void upsertTableToSupabase(updatedTable);
     setSessionsMap((prevMap) => ({
       ...prevMap,
       [table.id]: createInitialGameState(updatedTable, currentUserRef.current),
@@ -3230,8 +4023,79 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     pushNotification('Multi-Mesa Activa', `Mesa ${candidate.name} añadida a tu barra superior.`, 'info');
   }, [openTableIds, tables, openOrFocusTable, pushNotification]);
 
+  const leaveFriendlyMatch = useCallback(
+    (tableId?: string) => {
+      const tid = tableId ?? activeTableRef.current.id;
+      const targetTable = tablesRef.current.find((t) => t.id === tid) ?? activeTableRef.current;
+      const user = currentUserRef.current;
+
+      if (user) {
+        setUsers((prev) =>
+          prev.map((u) => {
+            if (u.id !== user.id) return u;
+            const updated: UserProfile = {
+              ...u,
+              friendlyPoints: DEFAULT_FRIENDLY_POINTS,
+            };
+            void syncProfileToSupabase(updated);
+            return updated;
+          })
+        );
+
+        const nextJoined = (targetTable.joinedUsers ?? []).filter((m) => m.userId !== user.id);
+        const updatedTable: PokerTableConfig = {
+          ...targetTable,
+          joinedUsers: nextJoined,
+        };
+        setTables((prev) => prev.map((t) => (t.id === tid ? updatedTable : t)));
+        void upsertTableToSupabase(updatedTable);
+        syncBusRef.current?.emit({
+          type: 'TABLE_UPSERT',
+          senderTabId: TAB_CLIENT_ID,
+          table: updatedTable,
+        });
+
+        setSessionsMap((prevMap) => ({
+          ...prevMap,
+          [tid]: createInitialGameState(
+            updatedTable,
+            { ...user, friendlyPoints: DEFAULT_FRIENDLY_POINTS }
+          ),
+        }));
+      }
+
+      const remaining = openTableIds.filter((id) => id !== tid);
+      if (remaining.length > 0) {
+        setOpenTableIds(remaining);
+        if (activeTableId === tid) {
+          setActiveTableId(remaining[0]);
+        }
+      } else {
+        const fallback = tablesRef.current.find((t) => t.id !== tid) ?? tablesRef.current[0];
+        if (fallback) {
+          setOpenTableIds([fallback.id]);
+          setActiveTableId(fallback.id);
+        }
+        setActiveView('lobby');
+      }
+
+      soundEngine.playNotification();
+      pushNotification(
+        'Saliste de la Partida Amistosa',
+        `Tus ${DEFAULT_FRIENDLY_POINTS.toLocaleString('es-ES')} pts amistosos se han restablecido automáticamente (sin afectar tus puntos reales).`,
+        'success'
+      );
+    },
+    [openTableIds, activeTableId, pushNotification]
+  );
+
   const closeOpenTable = useCallback(
     (tableId: string) => {
+      const tbl = tablesRef.current.find((t) => t.id === tableId);
+      if (tbl?.isFriendly && currentUserRef.current) {
+        leaveFriendlyMatch(tableId);
+        return;
+      }
       if (openTableIds.length <= 1) return;
       const remaining = openTableIds.filter((id) => id !== tableId);
       setOpenTableIds(remaining);
@@ -3239,7 +4103,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setActiveTableId(remaining[0]);
       }
     },
-    [openTableIds, activeTableId]
+    [openTableIds, activeTableId, leaveFriendlyMatch]
   );
 
   const openTableSummaries = useMemo<OpenTableSummary[]>(() => {
@@ -3267,11 +4131,37 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const createTable = useCallback(
     (config: Omit<PokerTableConfig, 'id' | 'status' | 'createdBy'>) => {
       const user = currentUserRef.current;
+      const isCommonUser = !user || user.role === 'usuario_comun';
+      const canCompetitive = Boolean(user && (user.role === 'admin' || hasActiveClubPrivilege(user)));
+      const forceFriendly = isCommonUser || !canCompetitive || Boolean(config.isFriendly);
+
+      if (isCommonUser && !config.isFriendly) {
+        pushNotification(
+          'Mesa Amistosa Activada',
+          'Los usuarios comunes crean mesas amistosas (20,000 pts amistosos) sin afectar puntos reales.',
+          'info'
+        );
+      } else if (!canCompetitive && !config.isFriendly && user?.role === 'club_privado') {
+        pushNotification(
+          'Cuota Club Privado Pendiente',
+          'Se abrió como Mesa Amistosa. Activa tu cuota mensual para crear mesas competitivas de puntos reales.',
+          'warning'
+        );
+      }
+
       const inviteCode =
         config.inviteCode?.trim().toUpperCase() ||
         `BUNKER-${Math.floor(1000 + Math.random() * 8999)}`;
       const newTable: PokerTableConfig = {
         ...config,
+        mode: forceFriendly
+          ? config.mode === 'club_privado'
+            ? 'club_privado'
+            : 'mesa_libre'
+          : config.mode,
+        isFriendly: forceFriendly,
+        startingStack: forceFriendly ? DEFAULT_FRIENDLY_POINTS : config.startingStack,
+        entryPoints: forceFriendly ? 0 : config.entryPoints,
         inviteCode,
         id: `table-${Date.now()}`,
         status: 'Activa',
@@ -3291,6 +4181,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           : [],
       };
       setTables((prev) => [newTable, ...prev]);
+      void upsertTableToSupabase(newTable);
       syncBusRef.current?.emit({
         type: 'TABLE_UPSERT',
         senderTabId: TAB_CLIENT_ID,
@@ -3298,7 +4189,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
       openOrFocusTable(newTable);
       pushNotification(
-        'Sala creada y compartible',
+        forceFriendly ? 'Mesa Amistosa Lista (20,000 pts)' : 'Sala Competitiva Creada',
         `${newTable.name} (${VARIANT_LABELS[newTable.variant]}) · Código: ${inviteCode}`,
         'success'
       );
@@ -3312,6 +4203,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prev.map((tb) => {
           if (tb.id !== tableId) return tb;
           const updated: PokerTableConfig = { ...tb, ...patch };
+          void upsertTableToSupabase(updated);
           syncBusRef.current?.emit({
             type: 'TABLE_UPSERT',
             senderTabId: TAB_CLIENT_ID,
@@ -3325,9 +4217,56 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [pushNotification]
   );
 
+  const deleteTable = useCallback(
+    (tableId: string) => {
+      const remainingTables = tablesRef.current.filter((t) => t.id !== tableId);
+      if (remainingTables.length === 0) {
+        pushNotification('Acción no permitida', 'Debe quedar al menos una sala disponible.', 'warning');
+        return;
+      }
+      const fallbackId = remainingTables[0].id;
+      setTables(remainingTables);
+      setOpenTableIds((prev) => {
+        const filtered = prev.filter((id) => id !== tableId);
+        return filtered.length > 0 ? filtered : [fallbackId];
+      });
+      setActiveTableId((cur) => (cur === tableId ? fallbackId : cur));
+      setSessionsMap((prev) => {
+        const next = { ...prev };
+        delete next[tableId];
+        return next;
+      });
+      setEventClocks((prev) => {
+        const filtered = prev.filter((c) => !(c.targetType === 'table' && c.targetId === tableId));
+        setFocusedClockId((cur) =>
+          cur === `table:${tableId}` ? filtered[0]?.id ?? null : cur
+        );
+        return filtered;
+      });
+      void deleteTableFromSupabase(tableId);
+      syncBusRef.current?.emit({
+        type: 'TABLE_DELETE',
+        senderTabId: TAB_CLIENT_ID,
+        tableId,
+      });
+      pushNotification('Sala Eliminada', 'La mesa y su reloj asociado fueron eliminados.', 'warning');
+    },
+    [pushNotification]
+  );
+
   const createTournament = useCallback(
-    (config: Omit<TournamentItem, 'id' | 'registeredCount' | 'status'>): TournamentItem => {
+    (config: Omit<TournamentItem, 'id' | 'registeredCount' | 'status'>): TournamentItem | null => {
       const user = currentUserRef.current;
+      if (!canCreateTournamentsOrLeagues(user)) {
+        pushNotification(
+          'Permiso Denegado',
+          user?.role === 'club_privado'
+            ? 'Activa tu cuota mensual de Club Privado (5,000 pts o $19.99 USD/mes) para crear torneos.'
+            : 'Los jugadores comunes no pueden crear torneos ni ligas. Puedes inscribirte si cumples los requisitos.',
+          'error'
+        );
+        return null;
+      }
       const isSched = Boolean(config.isScheduled);
       const inviteCode = `TOUR-${Math.floor(1000 + Math.random() * 8999)}`;
       const newTour: TournamentItem = {
@@ -3353,6 +4292,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         reminderEnabled: isSched,
       };
       setTournaments((prev) => [newTour, ...prev]);
+      void upsertTournamentToSupabase(newTour);
       syncBusRef.current?.emit({
         type: 'TOURNAMENT_UPSERT',
         senderTabId: TAB_CLIENT_ID,
@@ -3370,6 +4310,11 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const updateTournament = useCallback(
     (tournamentId: string, patch: Partial<TournamentItem>) => {
+      const user = currentUserRef.current;
+      if (!canCreateTournamentsOrLeagues(user)) {
+        pushNotification('Permiso Denegado', 'Solo Admin o Club Privado activo pueden editar torneos.', 'error');
+        return;
+      }
       setTournaments((prev) =>
         prev.map((t) => {
           if (t.id !== tournamentId) return t;
@@ -3385,6 +4330,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               updated.anteMode ?? 'per_player'
             );
           }
+          void upsertTournamentToSupabase(updated);
           syncBusRef.current?.emit({
             type: 'TOURNAMENT_UPSERT',
             senderTabId: TAB_CLIENT_ID,
@@ -3399,7 +4345,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (tb.id !== `tour-table-${tournamentId}`) return tb;
           const nextClockLevels = patch.clockLevels ?? tb.clockLevels;
           const firstLvl = nextClockLevels?.find((r) => r.type === 'level');
-          return {
+          const syncedTable: PokerTableConfig = {
             ...tb,
             name: patch.name ?? tb.name,
             variant: patch.variant ?? tb.variant,
@@ -3419,9 +4365,39 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             chips: patch.chips ?? tb.chips,
             sidePotPlayers: patch.sidePotPlayers ?? tb.sidePotPlayers,
           };
+          void upsertTableToSupabase(syncedTable);
+          return syncedTable;
         })
       );
       pushNotification('Torneo Actualizado', 'Niveles, premios, fichas y botes guardados.', 'success');
+    },
+    [pushNotification]
+  );
+
+  const deleteTournament = useCallback(
+    (tournamentId: string) => {
+      const user = currentUserRef.current;
+      if (!canCreateTournamentsOrLeagues(user)) {
+        pushNotification('Permiso Denegado', 'Solo Admin o Club Privado activo pueden eliminar torneos.', 'error');
+        return;
+      }
+      setTournaments((prev) => prev.filter((t) => t.id !== tournamentId));
+      setEventClocks((prev) => {
+        const filtered = prev.filter(
+          (c) => !(c.targetType === 'tournament' && c.targetId === tournamentId)
+        );
+        setFocusedClockId((cur) =>
+          cur === `tournament:${tournamentId}` ? filtered[0]?.id ?? null : cur
+        );
+        return filtered;
+      });
+      void deleteTournamentFromSupabase(tournamentId);
+      syncBusRef.current?.emit({
+        type: 'TOURNAMENT_DELETE',
+        senderTabId: TAB_CLIENT_ID,
+        tournamentId,
+      });
+      pushNotification('Torneo Eliminado', 'El torneo y su reloj asignado fueron eliminados.', 'warning');
     },
     [pushNotification]
   );
@@ -3489,6 +4465,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
 
       setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTour : t)));
+      void upsertTournamentToSupabase(updatedTour);
       syncBusRef.current?.emit({
         type: 'TOURNAMENT_UPSERT',
         senderTabId: TAB_CLIENT_ID,
@@ -3530,6 +4507,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           };
 
       setTables((prev) => [tourTable, ...prev.filter((tb) => tb.id !== tourTable.id)]);
+      void upsertTableToSupabase(tourTable);
 
       if (isSpin) {
         const pool = [2, 3, 5, 10, 25];
@@ -3546,31 +4524,65 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const createPrivateClub = useCallback(
-    (config: {
+    async (config: {
       name: string;
       description: string;
       inviteCode?: string;
       defaultVariant: PokerGameVariant;
       accentColor: string;
       isPrivate: boolean;
-    }): PrivateClub | null => {
+      requiresPassword?: boolean;
+      clubPassword?: string;
+      defaultSmallBlind?: number;
+      defaultBigBlind?: number;
+      defaultStartingStack?: number;
+      defaultAnteMode?: AnteMode;
+      allowMemberBlindControl?: boolean;
+    }): Promise<PrivateClub | null> => {
       const user = currentUserRef.current;
       if (!user) return null;
+      if (!canCreatePrivateClub(user)) {
+        pushNotification(
+          'Permiso de Club Privado Requerido',
+          user.role === 'club_privado'
+            ? 'Activa tu cuota mensual (5,000 pts o $19.99 USD/mes) para crear clubes privados.'
+            : 'Solo cuentas Admin o Club Privado activas pueden fundar un club privado. Puedes unirte a clubes mediante código.',
+          'error'
+        );
+        return null;
+      }
+
       const cleanCode =
         config.inviteCode?.trim().toUpperCase().replace(/\s+/g, '-') ||
         `CLUB-${Math.floor(1000 + Math.random() * 8999)}`;
+      const sb = Math.max(5, Math.round(config.defaultSmallBlind ?? 50));
+      const bb = Math.max(sb * 2, Math.round(config.defaultBigBlind ?? sb * 2));
+      const cleanPwd = config.clubPassword?.trim() || '';
+      const hasPwd = Boolean(config.requiresPassword && cleanPwd.length > 0);
+      const accessPasswordHash = hasPwd ? await hashPasswordSha256(cleanPwd) : undefined;
+
       const newClub: PrivateClub = {
         id: `club-${Date.now()}`,
         name: config.name.trim() || `Club de ${user.username}`,
         description:
           config.description.trim() ||
-          'Club privado con mesas personalizadas y acceso directo mediante código de invitación.',
+          'Club privado con mesas personalizadas, control de ciegas para miembros y acceso mediante código de invitación.',
         inviteCode: cleanCode,
         ownerId: user.id,
         ownerName: user.username,
         accentColor: config.accentColor || '#E11D48',
         isPrivate: config.isPrivate,
+        requiresPassword: hasPwd,
+        accessPasswordHash,
+        monthlyFeeExempt: isClubFeeExemptUser(user),
+        monthlyFeePoints: CLUB_PRIVADO_MONTHLY_FEE_POINTS,
+        monthlyFeeUsd: CLUB_PRIVADO_MONTHLY_FEE_USD,
         defaultVariant: config.defaultVariant,
+        defaultSmallBlind: sb,
+        defaultBigBlind: bb,
+        defaultStartingStack: Math.max(1000, Math.round(config.defaultStartingStack ?? 10000)),
+        defaultAnteMode: config.defaultAnteMode ?? 'per_player',
+        allowMemberBlindControl: config.allowMemberBlindControl ?? true,
         createdAt: new Date().toISOString().slice(0, 10),
         members: [
           {
@@ -3584,6 +4596,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ],
       };
       setPrivateClubs((prev) => [newClub, ...prev]);
+      void upsertClubToSupabase(newClub);
       syncBusRef.current?.emit({
         type: 'CLUB_UPSERT',
         senderTabId: TAB_CLIENT_ID,
@@ -3599,12 +4612,27 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const updatePrivateClub = useCallback(
     (
       clubId: string,
-      patch: Partial<Pick<PrivateClub, 'name' | 'description' | 'defaultVariant' | 'accentColor' | 'isPrivate'>>
+      patch: Partial<
+        Pick<
+          PrivateClub,
+          | 'name'
+          | 'description'
+          | 'defaultVariant'
+          | 'accentColor'
+          | 'isPrivate'
+          | 'defaultSmallBlind'
+          | 'defaultBigBlind'
+          | 'defaultStartingStack'
+          | 'defaultAnteMode'
+          | 'allowMemberBlindControl'
+        >
+      >
     ) => {
       setPrivateClubs((prev) =>
         prev.map((c) => {
           if (c.id !== clubId) return c;
           const updated: PrivateClub = { ...c, ...patch };
+          void upsertClubToSupabase(updated);
           syncBusRef.current?.emit({
             type: 'CLUB_UPSERT',
             senderTabId: TAB_CLIENT_ID,
@@ -3613,7 +4641,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return updated;
         })
       );
-      pushNotification('Club Actualizado', 'Configuración del club guardada.', 'success');
+      pushNotification('Club Actualizado', 'Configuración de club y ciegas guardada.', 'success');
     },
     [pushNotification]
   );
@@ -3625,6 +4653,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prev.map((c) => {
           if (c.id !== clubId) return c;
           const updated: PrivateClub = { ...c, inviteCode: nextCode };
+          void upsertClubToSupabase(updated);
           syncBusRef.current?.emit({
             type: 'CLUB_UPSERT',
             senderTabId: TAB_CLIENT_ID,
@@ -3642,6 +4671,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (clubId: string) => {
       const target = privateClubs.find((c) => c.id === clubId);
       setPrivateClubs((prev) => prev.filter((c) => c.id !== clubId));
+      void deleteClubFromSupabase(clubId);
       if (target) {
         syncBusRef.current?.emit({
           type: 'CLUB_UPSERT',
@@ -3666,6 +4696,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ...c,
             members: c.members.filter((m) => m.userId !== user.id),
           };
+          void upsertClubToSupabase(updated);
           syncBusRef.current?.emit({
             type: 'CLUB_UPSERT',
             senderTabId: TAB_CLIENT_ID,
@@ -3688,6 +4719,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ...c,
             members: c.members.filter((m) => m.userId !== memberUserId || m.role === 'owner'),
           };
+          void upsertClubToSupabase(updated);
           syncBusRef.current?.emit({
             type: 'CLUB_UPSERT',
             senderTabId: TAB_CLIENT_ID,
@@ -3705,11 +4737,15 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (clubId: string, config: Omit<PokerTableConfig, 'id' | 'status' | 'createdBy' | 'clubId'>) => {
       const user = currentUserRef.current;
       const club = privateClubs.find((c) => c.id === clubId);
+      const isFriendlyClubTable = Boolean(config.isFriendly || user?.role === 'usuario_comun');
       const inviteCode =
         config.inviteCode?.trim().toUpperCase() ||
         `MESA-${Math.floor(1000 + Math.random() * 8999)}`;
       const newTable: PokerTableConfig = {
         ...config,
+        isFriendly: isFriendlyClubTable,
+        startingStack: isFriendlyClubTable ? DEFAULT_FRIENDLY_POINTS : config.startingStack,
+        entryPoints: isFriendlyClubTable ? 0 : config.entryPoints,
         id: `table-club-${Date.now()}`,
         clubId,
         mode: 'club_privado',
@@ -3732,6 +4768,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           : [],
       };
       setTables((prev) => [newTable, ...prev]);
+      void upsertTableToSupabase(newTable);
       syncBusRef.current?.emit({
         type: 'TABLE_UPSERT',
         senderTabId: TAB_CLIENT_ID,
@@ -3747,17 +4784,120 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [privateClubs, openOrFocusTable, pushNotification]
   );
 
+  const adjustClubTableBlinds = useCallback(
+    (clubId: string, tableId: string, smallBlind: number, bigBlind: number): boolean => {
+      const user = currentUserRef.current;
+      const club = privateClubs.find((c) => c.id === clubId);
+      if (!club || !user) return false;
+      const isOwnerOrAdmin =
+        user.role === 'admin' ||
+        club.ownerId === user.id ||
+        club.members.some((m) => m.userId === user.id && (m.role === 'owner' || m.role === 'admin'));
+      const isMember = club.members.some((m) => m.userId === user.id);
+      if (!isOwnerOrAdmin && !(isMember && club.allowMemberBlindControl !== false)) {
+        pushNotification(
+          'Control de Ciegas Restringido',
+          'Solo el anfitrión del club puede ajustar ciegas en este momento.',
+          'warning'
+        );
+        return false;
+      }
+
+      const sb = Math.max(5, Math.round(smallBlind));
+      const bb = Math.max(sb * 2, Math.round(bigBlind));
+
+      setTables((prev) =>
+        prev.map((tb) => {
+          if (tb.id !== tableId) return tb;
+          const updated: PokerTableConfig = {
+            ...tb,
+            smallBlind: sb,
+            bigBlind: bb,
+          };
+          void upsertTableToSupabase(updated);
+          syncBusRef.current?.emit({
+            type: 'TABLE_UPSERT',
+            senderTabId: TAB_CLIENT_ID,
+            table: updated,
+          });
+          return updated;
+        })
+      );
+
+      setSessionsMap((prev) => {
+        const cur = prev[tableId];
+        if (!cur) return prev;
+        const notice: ActionFeedEntry = {
+          id: `blind-ctrl-${Date.now()}`,
+          playerName: 'Control de Club',
+          text: `${user.username} ajustó las ciegas de la mesa a ${sb}/${bb} pts.`,
+          phase: cur.phase,
+          isReferee: true,
+        };
+        const nextState: PokerGameState = {
+          ...cur,
+          effectiveSmallBlind: sb,
+          effectiveBigBlind: bb,
+          actionFeed: [notice, ...cur.actionFeed].slice(0, 22),
+          refereeRuling: `Ciegas del club actualizadas a ${sb}/${bb} pts por ${user.username}.`,
+        };
+        void upsertRoomStateToSupabase(tableId, nextState);
+        syncBusRef.current?.emit({
+          type: 'ROOM_STATE_SYNC',
+          senderTabId: TAB_CLIENT_ID,
+          tableId,
+          state: nextState,
+          sentAt: Date.now(),
+        });
+        return { ...prev, [tableId]: nextState };
+      });
+
+      soundEngine.playNotification();
+      pushNotification('Ciegas Actualizadas', `Nueva estructura ${sb}/${bb} pts aplicada en la mesa.`, 'success');
+      return true;
+    },
+    [privateClubs, pushNotification]
+  );
+
   const joinPrivateClubByCode = useCallback(
-    (inviteCode: string): boolean => {
+    async (inviteCode: string, clubPassword?: string): Promise<boolean> => {
       const clean = inviteCode.trim().toUpperCase();
       if (!clean) return false;
 
       const clubMatch = privateClubs.find(
-        (c) => c.inviteCode.toUpperCase() === clean || c.id.toUpperCase() === clean
+        (c) =>
+          c.inviteCode.toUpperCase() === clean ||
+          c.id.toUpperCase() === clean ||
+          c.name.trim().toUpperCase() === clean
       );
       if (clubMatch) {
         const user = currentUserRef.current;
-        if (user && !clubMatch.members.some((m) => m.userId === user.id)) {
+        const alreadyMember = Boolean(user && clubMatch.members.some((m) => m.userId === user.id));
+        const isAdminOrOwner = Boolean(
+          user && (user.role === 'admin' || clubMatch.ownerId === user.id)
+        );
+        if (clubMatch.requiresPassword && clubMatch.accessPasswordHash && !alreadyMember && !isAdminOrOwner) {
+          const cleanPwd = clubPassword?.trim() || '';
+          if (!cleanPwd) {
+            pushNotification(
+              'Contraseña Requerida',
+              `El club ${clubMatch.name} requiere contraseña para acceder.`,
+              'warning'
+            );
+            return false;
+          }
+          const candidateHash = await hashPasswordSha256(cleanPwd);
+          if (candidateHash !== clubMatch.accessPasswordHash) {
+            pushNotification(
+              'Contraseña de Club Incorrecta',
+              `Verifica la contraseña para ingresar a ${clubMatch.name}.`,
+              'error'
+            );
+            return false;
+          }
+        }
+
+        if (user && !alreadyMember) {
           const updatedClub: PrivateClub = {
             ...clubMatch,
             members: [
@@ -3773,6 +4913,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ],
           };
           setPrivateClubs((prev) => prev.map((c) => (c.id === clubMatch.id ? updatedClub : c)));
+          void upsertClubToSupabase(updatedClub);
           syncBusRef.current?.emit({
             type: 'CLUB_UPSERT',
             senderTabId: TAB_CLIENT_ID,
@@ -3786,7 +4927,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           pushNotification('Acceso al Club', `Bienvenido a ${clubMatch.name}. Entrando a ${clubTable.name}.`, 'success');
         } else {
           setActiveView('lobby');
-          pushNotification('Acceso al Club', `Te uniste a ${clubMatch.name}. Crea una mesa personalizada dentro del club.`, 'success');
+          pushNotification('Acceso al Club', `Te uniste a ${clubMatch.name}.`, 'success');
         }
         return true;
       }
@@ -3845,16 +4986,17 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       setTournaments((prev) =>
-        prev.map((t) =>
-          t.id === tournamentId
-            ? {
-                ...t,
-                registeredCount: Math.min(t.maxPlayers, t.registeredCount + 1),
-                preRegisteredByUser: true,
-                reminderEnabled: true,
-              }
-            : t
-        )
+        prev.map((t) => {
+          if (t.id !== tournamentId) return t;
+          const updated: TournamentItem = {
+            ...t,
+            registeredCount: Math.min(t.maxPlayers, t.registeredCount + 1),
+            preRegisteredByUser: true,
+            reminderEnabled: true,
+          };
+          void upsertTournamentToSupabase(updated);
+          return updated;
+        })
       );
 
       soundEngine.playChipStack();
@@ -3890,16 +5032,17 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       setTournaments((prev) =>
-        prev.map((t) =>
-          t.id === tournamentId
-            ? {
-                ...t,
-                registeredCount: Math.max(1, t.registeredCount - 1),
-                preRegisteredByUser: false,
-                reminderEnabled: false,
-              }
-            : t
-        )
+        prev.map((t) => {
+          if (t.id !== tournamentId) return t;
+          const updated: TournamentItem = {
+            ...t,
+            registeredCount: Math.max(1, t.registeredCount - 1),
+            preRegisteredByUser: false,
+            reminderEnabled: false,
+          };
+          void upsertTournamentToSupabase(updated);
+          return updated;
+        })
       );
 
       pushNotification(
@@ -3917,7 +5060,12 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!target) return;
       const nextVal = !target.reminderEnabled;
       setTournaments((prev) =>
-        prev.map((t) => (t.id === tournamentId ? { ...t, reminderEnabled: nextVal } : t))
+        prev.map((t) => {
+          if (t.id !== tournamentId) return t;
+          const updated = { ...t, reminderEnabled: nextVal };
+          void upsertTournamentToSupabase(updated);
+          return updated;
+        })
       );
       pushNotification(
         nextVal ? 'Alerta Activada' : 'Alerta Desactivada',
@@ -4005,8 +5153,18 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [pushNotification]);
 
   const createLeague = useCallback(
-    (config: Omit<LeagueItem, 'id' | 'activePlayersCount' | 'leaderName'>): LeagueItem => {
+    (config: Omit<LeagueItem, 'id' | 'activePlayersCount' | 'leaderName'>): LeagueItem | null => {
       const user = currentUserRef.current;
+      if (!canCreateTournamentsOrLeagues(user)) {
+        pushNotification(
+          'Permiso Denegado',
+          user?.role === 'club_privado'
+            ? 'Activa tu cuota mensual de Club Privado (5,000 pts o $19.99 USD/mes) para crear ligas.'
+            : 'Los jugadores comunes no pueden crear ligas ni torneos.',
+          'error'
+        );
+        return null;
+      }
       const newLeague: LeagueItem = {
         ...config,
         id: `league-${Date.now()}`,
@@ -4020,6 +5178,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         payoutDistribution: config.payoutDistribution ?? [50, 30, 20],
       };
       setLeagues((prev) => [newLeague, ...prev]);
+      void upsertLeagueToSupabase(newLeague);
       syncBusRef.current?.emit({
         type: 'LEAGUE_UPSERT',
         senderTabId: TAB_CLIENT_ID,
@@ -4033,10 +5192,16 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const updateLeague = useCallback(
     (leagueId: string, patch: Partial<LeagueItem>) => {
+      const user = currentUserRef.current;
+      if (!canCreateTournamentsOrLeagues(user)) {
+        pushNotification('Permiso Denegado', 'Solo Admin o Club Privado activo pueden editar ligas.', 'error');
+        return;
+      }
       setLeagues((prev) =>
         prev.map((l) => {
           if (l.id !== leagueId) return l;
           const updated: LeagueItem = { ...l, ...patch };
+          void upsertLeagueToSupabase(updated);
           syncBusRef.current?.emit({
             type: 'LEAGUE_UPSERT',
             senderTabId: TAB_CLIENT_ID,
@@ -4046,6 +5211,25 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       );
       pushNotification('Liga Actualizada', 'Sistema de puntos, botes y temporada guardados.', 'success');
+    },
+    [pushNotification]
+  );
+
+  const deleteLeague = useCallback(
+    (leagueId: string) => {
+      const user = currentUserRef.current;
+      if (!canCreateTournamentsOrLeagues(user)) {
+        pushNotification('Permiso Denegado', 'Solo Admin o Club Privado activo pueden eliminar ligas.', 'error');
+        return;
+      }
+      setLeagues((prev) => prev.filter((l) => l.id !== leagueId));
+      void deleteLeagueFromSupabase(leagueId);
+      syncBusRef.current?.emit({
+        type: 'LEAGUE_DELETE',
+        senderTabId: TAB_CLIENT_ID,
+        leagueId,
+      });
+      pushNotification('Liga Eliminada', 'La liga fue eliminada permanentemente.', 'warning');
     },
     [pushNotification]
   );
@@ -4113,6 +5297,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         knockoutsCount: 0,
       };
       setEventClocks((prev) => [created, ...prev]);
+      void upsertEventClockToSupabase(created);
       setFocusedClockId(created.id);
       if (navigateToClock) setActiveView('clock');
       pushNotification('Reloj Asignado', 'Reloj individual vinculado y listo para controlar.', 'success');
@@ -4127,6 +5312,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setFocusedClockId((cur) => (cur === clockId ? remaining[0]?.id ?? null : cur));
       return remaining;
     });
+    void deleteEventClockFromSupabase(clockId);
   }, []);
 
   const focusEventClock = useCallback((clockId: string) => {
@@ -4135,17 +5321,23 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const toggleEventClockRun = useCallback((clockId: string) => {
     setEventClocks((prev) =>
-      prev.map((c) => (c.id === clockId ? { ...c, isRunning: !c.isRunning } : c))
+      prev.map((c) => {
+        if (c.id !== clockId) return c;
+        const updated = { ...c, isRunning: !c.isRunning };
+        void upsertEventClockToSupabase(updated);
+        return updated;
+      })
     );
   }, []);
 
   const adjustEventClockMinutes = useCallback((clockId: string, deltaMin: number) => {
     setEventClocks((prev) =>
-      prev.map((c) =>
-        c.id === clockId
-          ? { ...c, secondsLeft: Math.max(0, c.secondsLeft + deltaMin * 60) }
-          : c
-      )
+      prev.map((c) => {
+        if (c.id !== clockId) return c;
+        const updated = { ...c, secondsLeft: Math.max(0, c.secondsLeft + deltaMin * 60) };
+        void upsertEventClockToSupabase(updated);
+        return updated;
+      })
     );
   }, []);
 
@@ -4156,10 +5348,12 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (c.id !== clockId) return c;
           const rows = getRowsForClockTarget(c.targetType, c.targetId);
           const row = rows[c.currentRowIndex] ?? rows[0];
-          return {
+          const updated = {
             ...c,
             secondsLeft: Math.max(60, (row?.durationMin ?? 15) * 60),
           };
+          void upsertEventClockToSupabase(updated);
+          return updated;
         })
       );
     },
@@ -4172,13 +5366,15 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prev.map((c) => {
           if (c.id !== clockId) return c;
           const rows = getRowsForClockTarget(c.targetType, c.targetId);
-          return {
+          const updated = {
             ...c,
             isRunning: false,
             currentRowIndex: 0,
             secondsLeft: Math.max(60, (rows[0]?.durationMin ?? 15) * 60),
             totalElapsedSeconds: 0,
           };
+          void upsertEventClockToSupabase(updated);
+          return updated;
         })
       );
     },
@@ -4192,11 +5388,13 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (c.id !== clockId) return c;
           const rows = getRowsForClockTarget(c.targetType, c.targetId);
           if (rowIndex < 0 || rowIndex >= rows.length) return c;
-          return {
+          const updated = {
             ...c,
             currentRowIndex: rowIndex,
             secondsLeft: Math.max(60, (rows[rowIndex]?.durationMin ?? 15) * 60),
           };
+          void upsertEventClockToSupabase(updated);
+          return updated;
         })
       );
     },
@@ -4211,11 +5409,13 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const rows = getRowsForClockTarget(c.targetType, c.targetId);
           const nextIdx = c.currentRowIndex + dir;
           if (nextIdx < 0 || nextIdx >= rows.length) return c;
-          return {
+          const updated = {
             ...c,
             currentRowIndex: nextIdx,
             secondsLeft: Math.max(60, (rows[nextIdx]?.durationMin ?? 15) * 60),
           };
+          void upsertEventClockToSupabase(updated);
+          return updated;
         })
       );
     },
@@ -4233,10 +5433,107 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       >
     ) => {
       setEventClocks((prev) =>
-        prev.map((c) => (c.id === clockId ? { ...c, ...patch } : c))
+        prev.map((c) => {
+          if (c.id !== clockId) return c;
+          const updated = { ...c, ...patch };
+          void upsertEventClockToSupabase(updated);
+          return updated;
+        })
       );
     },
     []
+  );
+
+  const updateClockLevelsLive = useCallback(
+    (clockId: string, nextLevels: ClockBlindRow[], anteModeOverride?: AnteMode) => {
+      const targetClock = eventClocks.find((c) => c.id === clockId);
+      if (!targetClock || nextLevels.length === 0) return;
+
+      const prevRows = getRowsForClockTarget(targetClock.targetType, targetClock.targetId);
+      const safeIdx = Math.min(Math.max(0, targetClock.currentRowIndex), nextLevels.length - 1);
+      const prevRow = prevRows[safeIdx];
+      const nextRow = nextLevels[safeIdx];
+
+      if (targetClock.targetType === 'tournament') {
+        const tour = tournamentsRef.current.find((t) => t.id === targetClock.targetId);
+        if (tour) {
+          const effAnteMode = anteModeOverride ?? tour.anteMode ?? 'per_player';
+          const firstPlaying = nextLevels.find((r) => r.type === 'level');
+          const updatedTour: TournamentItem = {
+            ...tour,
+            anteMode: effAnteMode,
+            clockLevels: nextLevels,
+            smallBlind: firstPlaying?.smallBlind ?? tour.smallBlind,
+            bigBlind: firstPlaying?.bigBlind ?? tour.bigBlind,
+            blindSchedule: clockRowsToBlindSchedule(nextLevels, effAnteMode),
+          };
+          setTournaments((prev) => prev.map((t) => (t.id === tour.id ? updatedTour : t)));
+          void upsertTournamentToSupabase(updatedTour);
+          syncBusRef.current?.emit({
+            type: 'TOURNAMENT_UPSERT',
+            senderTabId: TAB_CLIENT_ID,
+            tournament: updatedTour,
+          });
+          setTables((prev) =>
+            prev.map((tb) => {
+              if (tb.id !== `tour-table-${tour.id}`) return tb;
+              const syncedTable: PokerTableConfig = {
+                ...tb,
+                anteMode: effAnteMode,
+                clockLevels: nextLevels,
+                smallBlind: firstPlaying?.smallBlind ?? tb.smallBlind,
+                bigBlind: firstPlaying?.bigBlind ?? tb.bigBlind,
+                blindSchedule: clockRowsToBlindSchedule(nextLevels, effAnteMode),
+              };
+              void upsertTableToSupabase(syncedTable);
+              return syncedTable;
+            })
+          );
+        }
+      } else {
+        const tbl = tablesRef.current.find((t) => t.id === targetClock.targetId);
+        if (tbl) {
+          const effAnteMode = anteModeOverride ?? tbl.anteMode ?? 'per_player';
+          const firstPlaying = nextLevels.find((r) => r.type === 'level');
+          const updatedTbl: PokerTableConfig = {
+            ...tbl,
+            anteMode: effAnteMode,
+            clockLevels: nextLevels,
+            smallBlind: firstPlaying?.smallBlind ?? tbl.smallBlind,
+            bigBlind: firstPlaying?.bigBlind ?? tbl.bigBlind,
+            blindSchedule: clockRowsToBlindSchedule(nextLevels, effAnteMode),
+          };
+          setTables((prev) => prev.map((t) => (t.id === tbl.id ? updatedTbl : t)));
+          void upsertTableToSupabase(updatedTbl);
+          syncBusRef.current?.emit({
+            type: 'TABLE_UPSERT',
+            senderTabId: TAB_CLIENT_ID,
+            table: updatedTbl,
+          });
+        }
+      }
+
+      setEventClocks((prev) =>
+        prev.map((c) => {
+          if (c.id !== clockId) return c;
+          const nextDurSec = Math.max(60, (nextRow?.durationMin ?? 15) * 60);
+          const prevDurSec = prevRow ? Math.max(60, prevRow.durationMin * 60) : nextDurSec;
+          const deltaSec = nextDurSec - prevDurSec;
+          const adjustedSeconds =
+            deltaSec !== 0
+              ? Math.min(nextDurSec, Math.max(10, c.secondsLeft + deltaSec))
+              : Math.min(nextDurSec, c.secondsLeft);
+          const updated: EventClockInstance = {
+            ...c,
+            currentRowIndex: safeIdx,
+            secondsLeft: adjustedSeconds,
+          };
+          void upsertEventClockToSupabase(updated);
+          return updated;
+        })
+      );
+    },
+    [eventClocks, getRowsForClockTarget]
   );
 
   // Concurrent 1-second tick for ALL running event clocks
@@ -4313,6 +5610,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         activePlayersCount: target.activePlayersCount + 1,
       };
       setLeagues((prev) => prev.map((l) => (l.id === leagueId ? updated : l)));
+      void upsertLeagueToSupabase(updated);
       syncBusRef.current?.emit({
         type: 'LEAGUE_UPSERT',
         senderTabId: TAB_CLIENT_ID,
@@ -4328,6 +5626,24 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const table = activeTableRef.current;
     const user = currentUserRef.current;
     if (!user) return;
+    if (table.isFriendly) {
+      resetFriendlyPoints();
+      dirtySyncTablesRef.current.add(table.id);
+      setSessionsMap((prevMap) => {
+        const prev = prevMap[table.id];
+        if (!prev) return prevMap;
+        return {
+          ...prevMap,
+          [table.id]: {
+            ...prev,
+            seats: prev.seats.map((s) =>
+              s.isHuman ? { ...s, points: DEFAULT_FRIENDLY_POINTS } : s
+            ),
+          },
+        };
+      });
+      return;
+    }
     if (user.pointsBalance < gameState.effectiveBigBlind * 10) {
       rechargePracticePoints();
       return;
@@ -4352,7 +5668,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       `Tu pila en mesa se ajustó a ${Math.min(table.startingStack, user.pointsBalance).toLocaleString('es-ES')} pts.`,
       'info'
     );
-  }, [gameState.effectiveBigBlind, rechargePracticePoints, pushNotification]);
+  }, [gameState.effectiveBigBlind, rechargePracticePoints, resetFriendlyPoints, pushNotification]);
 
   const sendTableChat = useCallback(
     (rawText: string, isVoice = false) => {
@@ -4408,13 +5724,16 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (entry: Omit<JournalEntry, 'id'>) => {
       const created: JournalEntry = { ...entry, id: `journal-${Date.now()}` };
       setJournalEntries((prev) => [created, ...prev]);
-      pushNotification('Nota guardada (Offline-First)', 'Tu sesión quedó registrada en el diario local.', 'success');
+      const uid = currentUserRef.current?.id;
+      if (uid) void upsertJournalEntryToSupabase(uid, created);
+      pushNotification('Nota guardada', 'Tu sesión quedó registrada en tu diario.', 'success');
     },
     [pushNotification]
   );
 
   const deleteJournalEntry = useCallback((id: string) => {
     setJournalEntries((prev) => prev.filter((j) => j.id !== id));
+    void deleteJournalEntryFromSupabase(id);
   }, []);
 
   // Broadcast dirty table states whenever sessionsMap updates
@@ -4425,6 +5744,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     dirty.forEach((tid) => {
       const st = sessionsMap[tid];
       if (st) {
+        void upsertRoomStateToSupabase(tid, st);
         syncBusRef.current?.emit({
           type: 'ROOM_STATE_SYNC',
           senderTabId: TAB_CLIENT_ID,
@@ -4451,6 +5771,8 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ? prev.map((t) => (t.id === evt.table.id ? evt.table : t))
             : [evt.table, ...prev];
         });
+      } else if (evt.type === 'TABLE_DELETE') {
+        setTables((prev) => prev.filter((t) => t.id !== evt.tableId));
       } else if (evt.type === 'TOURNAMENT_UPSERT') {
         const uid = currentUserRef.current?.id;
         const normalizedTour: TournamentItem = {
@@ -4465,6 +5787,8 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ? prev.map((t) => (t.id === normalizedTour.id ? normalizedTour : t))
             : [normalizedTour, ...prev];
         });
+      } else if (evt.type === 'TOURNAMENT_DELETE') {
+        setTournaments((prev) => prev.filter((t) => t.id !== evt.tournamentId));
       } else if (evt.type === 'LEAGUE_UPSERT') {
         setLeagues((prev) => {
           const exists = prev.some((l) => l.id === evt.league.id);
@@ -4472,6 +5796,8 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ? prev.map((l) => (l.id === evt.league.id ? evt.league : l))
             : [evt.league, ...prev];
         });
+      } else if (evt.type === 'LEAGUE_DELETE') {
+        setLeagues((prev) => prev.filter((l) => l.id !== evt.leagueId));
       } else if (evt.type === 'CLUB_UPSERT') {
         if (evt.deleted) {
           setPrivateClubs((prev) => prev.filter((c) => c.id !== evt.club.id));
@@ -4633,6 +5959,77 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
       } else if (evt.type === 'ROOM_DEAL_REQUEST') {
         startNewHand(evt.tableId, true);
+      } else if (evt.type === 'FRIEND_UPSERT') {
+        setFriends((prev) => {
+          const exists = prev.some((f) => f.id === evt.friendship.id);
+          return exists
+            ? prev.map((f) => (f.id === evt.friendship.id ? evt.friendship : f))
+            : [evt.friendship, ...prev];
+        });
+        const uid = currentUserRef.current?.id;
+        if (uid && evt.friendship.recipientId === uid && evt.friendship.status === 'pending') {
+          pushNotification(
+            'Nueva solicitud de amistad',
+            `${evt.friendship.requesterName} quiere agregarte como amigo.`,
+            'info'
+          );
+        }
+      } else if (evt.type === 'FRIEND_DELETE') {
+        setFriends((prev) => prev.filter((f) => f.id !== evt.friendshipId));
+      } else if (evt.type === 'DM_SEND') {
+        setDirectMessages((prev) => {
+          if (prev.some((m) => m.id === evt.message.id)) return prev;
+          return [...prev, evt.message].slice(-250);
+        });
+        const uid = currentUserRef.current?.id;
+        if (uid && evt.message.recipientId === uid) {
+          pushNotification(
+            `Mensaje de ${evt.message.senderName}`,
+            evt.message.text.slice(0, 80),
+            'info'
+          );
+        }
+      } else if (evt.type === 'DM_READ') {
+        setDirectMessages((prev) =>
+          prev.map((m) =>
+            m.recipientId === evt.readerId && m.senderId === evt.peerId && !m.readByRecipient
+              ? { ...m, readByRecipient: true }
+              : m
+          )
+        );
+      } else if (evt.type === 'GAME_INVITE_UPSERT') {
+        setGameInvites((prev) => {
+          const exists = prev.some((i) => i.id === evt.invite.id);
+          return exists
+            ? prev.map((i) => (i.id === evt.invite.id ? evt.invite : i))
+            : [evt.invite, ...prev].slice(0, 80);
+        });
+        const uid = currentUserRef.current?.id;
+        if (uid && evt.invite.recipientId === uid && evt.invite.status === 'pending') {
+          pushNotification(
+            `Invitación de ${evt.invite.senderName}`,
+            `Te invitó a ${evt.invite.targetName}.`,
+            'success'
+          );
+        }
+      } else if (evt.type === 'STREAM_UPSERT') {
+        setLiveStreams((prev) => {
+          const exists = prev.some((s) => s.id === evt.stream.id);
+          return exists
+            ? prev.map((s) => (s.id === evt.stream.id ? evt.stream : s))
+            : [evt.stream, ...prev];
+        });
+      } else if (evt.type === 'STREAM_CHAT') {
+        setLiveStreams((prev) =>
+          prev.map((s) => {
+            if (s.id !== evt.streamId) return s;
+            if (s.chatMessages.some((m) => m.id === evt.message.id)) return s;
+            return {
+              ...s,
+              chatMessages: [...s.chatMessages, evt.message].slice(-60),
+            };
+          })
+        );
       }
     });
 
@@ -4641,7 +6038,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       bus.destroy(supabaseClient);
       syncBusRef.current = null;
     };
-  }, [supabaseClient, applyAction, recordCompletedHand, startNewHand]);
+  }, [supabaseClient, applyAction, recordCompletedHand, startNewHand, pushNotification]);
 
   // Handle ?room=CODE invite deep-links once the user is authenticated
   useEffect(() => {
@@ -4667,6 +6064,780 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [currentUser, tables, tournaments, openOrFocusTable, joinTournament, pushNotification]);
 
+  // Handle ?stream=ID spectator deep-link once authenticated
+  useEffect(() => {
+    if (!currentUser || !pendingStreamInviteRef.current) return;
+    const sid = pendingStreamInviteRef.current.trim();
+    pendingStreamInviteRef.current = null;
+    clearStreamParamFromUrl();
+    const matched = liveStreams.find((s) => s.id === sid);
+    if (matched) {
+      setIsStreamHubOpen(true);
+      if (matched.requiresPassword && matched.hostUserId !== currentUser.id) {
+        setActiveStreamId(matched.id);
+        setStreamHubTab('market');
+        pushNotification('Stream Privado con Contraseña', `Introduce la clave de acceso para ver ${matched.title}.`, 'info');
+      } else {
+        setUnlockedStreamIds((prev) => (prev.includes(matched.id) ? prev : [...prev, matched.id]));
+        setActiveStreamId(matched.id);
+        setStreamHubTab('viewer');
+        pushNotification('Streaming en Vivo', `Conectado a la transmisión: ${matched.title}`, 'info');
+      }
+    } else {
+      pushNotification('Transmisión no disponible', 'El streaming finalizó o no está activo en este momento.', 'warning');
+    }
+  }, [currentUser, liveStreams, pushNotification]);
+
+  // =========================================================================
+  // Social: Friends, Private Direct Messages & Game Invitations
+  // =========================================================================
+  const searchablePlayers = useMemo<PlayerSearchItem[]>(() => {
+    const map = new Map<string, PlayerSearchItem>();
+    for (const u of users) {
+      if (u.id === currentUserId) continue;
+      map.set(u.id, {
+        id: u.id,
+        username: u.username,
+        email: u.email,
+        role: u.role,
+        avatarColor: u.avatarColor,
+        avatarInitials: u.avatarInitials,
+        tierName: u.tierName,
+        leaguePoints: u.leaguePoints,
+      });
+    }
+    for (const r of remoteDirectoryProfiles) {
+      if (r.id === currentUserId) continue;
+      if (!map.has(r.id)) map.set(r.id, r);
+    }
+    return Array.from(map.values()).sort((a, b) => b.leaguePoints - a.leaguePoints);
+  }, [users, remoteDirectoryProfiles, currentUserId]);
+
+  const markConversationRead = useCallback((peerId: string) => {
+    const uid = currentUserRef.current?.id;
+    if (!uid) return;
+    let changed = false;
+    setDirectMessages((prev) =>
+      prev.map((m) => {
+        if (m.recipientId === uid && m.senderId === peerId && !m.readByRecipient) {
+          changed = true;
+          return { ...m, readByRecipient: true };
+        }
+        return m;
+      })
+    );
+    if (changed) {
+      void markDirectMessagesReadInSupabase(uid, peerId);
+      syncBusRef.current?.emit({
+        type: 'DM_READ',
+        senderTabId: TAB_CLIENT_ID,
+        readerId: uid,
+        peerId,
+      });
+    }
+  }, []);
+
+  const openFriendsModal = useCallback(
+    (
+      tab: 'friends' | 'messages' | 'requests' | 'search' = 'friends',
+      peerId: string | null = null
+    ) => {
+      setFriendsModalTab(tab);
+      if (peerId !== undefined) {
+        setActiveDmPeerId(peerId);
+        if (peerId && tab === 'messages') {
+          markConversationRead(peerId);
+        }
+      }
+      setShowFriendsModal(true);
+    },
+    [markConversationRead]
+  );
+
+  const closeFriendsModal = useCallback(() => {
+    setShowFriendsModal(false);
+  }, []);
+
+  const sendFriendRequest = useCallback(
+    (targetInput: PlayerSearchItem | string) => {
+      const me = currentUserRef.current;
+      if (!me) return;
+      const target: PlayerSearchItem | undefined =
+        typeof targetInput === 'string'
+          ? searchablePlayers.find((p) => p.id === targetInput) ??
+            (() => {
+              const lb = remoteLeaderboard?.find((r) => r.id === targetInput);
+              if (!lb) return undefined;
+              return {
+                id: lb.id,
+                username: lb.username,
+                avatarColor: lb.avatarColor,
+                avatarInitials: lb.avatarInitials,
+                tierName: lb.tierName,
+                leaguePoints: lb.leaguePoints,
+              };
+            })()
+          : targetInput;
+
+      if (!target || target.id === me.id || target.id.startsWith('bot-')) return;
+
+      const existing = friends.find(
+        (f) =>
+          (f.requesterId === me.id && f.recipientId === target.id) ||
+          (f.requesterId === target.id && f.recipientId === me.id)
+      );
+      if (existing) {
+        if (existing.status === 'accepted') {
+          pushNotification('Ya son amigos', `${target.username} ya está en tu lista de amigos.`, 'info');
+          return;
+        }
+        if (existing.requesterId === target.id && existing.status === 'pending') {
+          const acceptedConn: FriendConnection = {
+            ...existing,
+            status: 'accepted',
+            updatedAt: new Date().toISOString(),
+          };
+          setFriends((prev) => prev.map((f) => (f.id === existing.id ? acceptedConn : f)));
+          void upsertFriendshipToSupabase(acceptedConn);
+          syncBusRef.current?.emit({
+            type: 'FRIEND_UPSERT',
+            senderTabId: TAB_CLIENT_ID,
+            friendship: acceptedConn,
+          });
+          soundEngine.playWin();
+          pushNotification('Amistad confirmada', `Ahora eres amigo de ${target.username}.`, 'success');
+          return;
+        }
+        pushNotification('Solicitud pendiente', `Ya enviaste una solicitud a ${target.username}.`, 'info');
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const conn: FriendConnection = {
+        id: `fr-${[me.id, target.id].sort().join('--')}`,
+        requesterId: me.id,
+        requesterName: me.username,
+        requesterInitials: me.avatarInitials,
+        requesterColor: me.avatarColor,
+        recipientId: target.id,
+        recipientName: target.username,
+        recipientInitials: target.avatarInitials,
+        recipientColor: target.avatarColor,
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setFriends((prev) => [conn, ...prev]);
+      void upsertFriendshipToSupabase(conn);
+      syncBusRef.current?.emit({
+        type: 'FRIEND_UPSERT',
+        senderTabId: TAB_CLIENT_ID,
+        friendship: conn,
+      });
+      soundEngine.playNotification();
+      pushNotification('Solicitud enviada', `Invitación de amistad enviada a ${target.username}.`, 'success');
+    },
+    [friends, searchablePlayers, remoteLeaderboard, pushNotification]
+  );
+
+  const respondFriendRequest = useCallback(
+    (friendshipId: string, accept: boolean) => {
+      const target = friends.find((f) => f.id === friendshipId);
+      if (!target) return;
+      if (!accept) {
+        setFriends((prev) => prev.filter((f) => f.id !== friendshipId));
+        void deleteFriendshipFromSupabase(friendshipId);
+        syncBusRef.current?.emit({
+          type: 'FRIEND_DELETE',
+          senderTabId: TAB_CLIENT_ID,
+          friendshipId,
+        });
+        pushNotification('Solicitud rechazada', `Se descartó la solicitud de ${target.requesterName}.`, 'info');
+        return;
+      }
+      const updated: FriendConnection = {
+        ...target,
+        status: 'accepted',
+        updatedAt: new Date().toISOString(),
+      };
+      setFriends((prev) => prev.map((f) => (f.id === friendshipId ? updated : f)));
+      void upsertFriendshipToSupabase(updated);
+      syncBusRef.current?.emit({
+        type: 'FRIEND_UPSERT',
+        senderTabId: TAB_CLIENT_ID,
+        friendship: updated,
+      });
+      soundEngine.playWin();
+      pushNotification('Amigo agregado', `${target.requesterName} y tú ya están conectados.`, 'success');
+    },
+    [friends, pushNotification]
+  );
+
+  const removeFriend = useCallback(
+    (friendshipId: string) => {
+      setFriends((prev) => prev.filter((f) => f.id !== friendshipId));
+      void deleteFriendshipFromSupabase(friendshipId);
+      syncBusRef.current?.emit({
+        type: 'FRIEND_DELETE',
+        senderTabId: TAB_CLIENT_ID,
+        friendshipId,
+      });
+      pushNotification('Amistad eliminada', 'El usuario fue retirado de tu lista de amigos.', 'info');
+    },
+    [pushNotification]
+  );
+
+  const sendDirectMessage = useCallback(
+    (recipientId: string, rawText: string) => {
+      const me = currentUserRef.current;
+      const clean = rawText.trim();
+      if (!me || !recipientId || !clean) return;
+      const msg: DirectMessage = {
+        id: `dm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        senderId: me.id,
+        senderName: me.username,
+        senderInitials: me.avatarInitials,
+        senderColor: me.avatarColor,
+        recipientId,
+        text: clean.slice(0, 400),
+        readByRecipient: false,
+        createdAt: new Date().toISOString(),
+      };
+      setDirectMessages((prev) => [...prev, msg].slice(-250));
+      void insertDirectMessageToSupabase(msg);
+      syncBusRef.current?.emit({
+        type: 'DM_SEND',
+        senderTabId: TAB_CLIENT_ID,
+        message: msg,
+      });
+      soundEngine.playNotification();
+    },
+    []
+  );
+
+  const sendGameInvite = useCallback(
+    (
+      recipientId: string,
+      targetType: GameInviteTargetType,
+      targetId: string,
+      customMessage?: string
+    ) => {
+      const me = currentUserRef.current;
+      if (!me || !recipientId) return;
+
+      let targetName = 'Mesa Privada';
+      let variant: PokerGameVariant | undefined;
+      let blindsLabel = '';
+      let inviteCode = targetId;
+
+      if (targetType === 'table') {
+        const tbl = tablesRef.current.find((t) => t.id === targetId);
+        if (!tbl) return;
+        targetName = tbl.name;
+        variant = tbl.variant;
+        blindsLabel = `${tbl.smallBlind}/${tbl.bigBlind}`;
+        inviteCode = tbl.inviteCode ?? tbl.id;
+      } else if (targetType === 'tournament') {
+        const tour = tournamentsRef.current.find((t) => t.id === targetId);
+        if (!tour) return;
+        targetName = tour.name;
+        variant = tour.variant;
+        blindsLabel = `${tour.smallBlind}/${tour.bigBlind}`;
+        inviteCode = tour.inviteCode ?? tour.id;
+      } else {
+        const club = privateClubs.find((c) => c.id === targetId);
+        if (!club) return;
+        targetName = club.name;
+        variant = club.defaultVariant;
+        inviteCode = club.inviteCode;
+      }
+
+      const nowIso = new Date().toISOString();
+      const invite: GameInvite = {
+        id: `ginv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        senderId: me.id,
+        senderName: me.username,
+        senderInitials: me.avatarInitials,
+        senderColor: me.avatarColor,
+        recipientId,
+        targetType,
+        targetId,
+        targetName,
+        inviteCode,
+        variant,
+        message: customMessage?.trim() || undefined,
+        status: 'pending',
+        createdAt: nowIso,
+      };
+
+      setGameInvites((prev) => [invite, ...prev].slice(0, 80));
+      void upsertGameInviteToSupabase(invite);
+      syncBusRef.current?.emit({
+        type: 'GAME_INVITE_UPSERT',
+        senderTabId: TAB_CLIENT_ID,
+        invite,
+      });
+
+      const dmMsg: DirectMessage = {
+        id: `dm-inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        senderId: me.id,
+        senderName: me.username,
+        senderInitials: me.avatarInitials,
+        senderColor: me.avatarColor,
+        recipientId,
+        text:
+          customMessage?.trim() ||
+          `Te invito a unirte a ${targetName}${blindsLabel ? ` (${blindsLabel})` : ''}.`,
+        inviteId: invite.id,
+        inviteTargetType: targetType,
+        inviteTargetId: targetId,
+        inviteTargetName: targetName,
+        inviteCode,
+        readByRecipient: false,
+        createdAt: nowIso,
+      };
+      setDirectMessages((prev) => [...prev, dmMsg].slice(-250));
+      void insertDirectMessageToSupabase(dmMsg);
+      syncBusRef.current?.emit({
+        type: 'DM_SEND',
+        senderTabId: TAB_CLIENT_ID,
+        message: dmMsg,
+      });
+
+      soundEngine.playNotification();
+      pushNotification('Invitación enviada', `Invitación a ${targetName} enviada correctamente.`, 'success');
+    },
+    [privateClubs, pushNotification]
+  );
+
+  const respondGameInvite = useCallback(
+    (inviteId: string, accept: boolean) => {
+      const invite = gameInvites.find((i) => i.id === inviteId);
+      if (!invite) return;
+      const updated: GameInvite = {
+        ...invite,
+        status: accept ? 'accepted' : 'declined',
+      };
+      setGameInvites((prev) => prev.map((i) => (i.id === inviteId ? updated : i)));
+      void upsertGameInviteToSupabase(updated);
+      syncBusRef.current?.emit({
+        type: 'GAME_INVITE_UPSERT',
+        senderTabId: TAB_CLIENT_ID,
+        invite: updated,
+      });
+
+      if (!accept) {
+        pushNotification('Invitación rechazada', `Descartaste la invitación a ${invite.targetName}.`, 'info');
+        return;
+      }
+
+      setShowFriendsModal(false);
+      if (invite.targetType === 'table') {
+        const tbl = tablesRef.current.find((t) => t.id === invite.targetId);
+        if (tbl) {
+          openOrFocusTable(tbl);
+          pushNotification('Entrando a partida amistosa', `Conectado a ${tbl.name}.`, 'success');
+        } else {
+          pushNotification('Mesa no encontrada', 'La mesa invitada ya fue cerrada.', 'warning');
+        }
+      } else if (invite.targetType === 'tournament') {
+        joinTournament(invite.targetId);
+      } else if (invite.targetType === 'club') {
+        const club = privateClubs.find((c) => c.id === invite.targetId);
+        if (club) {
+          joinPrivateClubByCode(club.inviteCode);
+        } else if (invite.inviteCode) {
+          joinPrivateClubByCode(invite.inviteCode);
+        }
+      }
+    },
+    [gameInvites, openOrFocusTable, joinTournament, privateClubs, joinPrivateClubByCode, pushNotification]
+  );
+
+  const unreadSocialCount = useMemo(() => {
+    if (!currentUserId) return 0;
+    const unreadDms = directMessages.filter(
+      (m) => m.recipientId === currentUserId && !m.readByRecipient
+    ).length;
+    const pendingFriends = friends.filter(
+      (f) => f.recipientId === currentUserId && f.status === 'pending'
+    ).length;
+    const pendingInvites = gameInvites.filter(
+      (i) => i.recipientId === currentUserId && i.status === 'pending'
+    ).length;
+    return unreadDms + pendingFriends + pendingInvites;
+  }, [currentUserId, directMessages, friends, gameInvites]);
+
+  // =========================================================================
+  // Live Streaming (Gamer Studio, Marketplace, My Games & Password Access)
+  // =========================================================================
+  const openLiveStreamHub = useCallback(
+    (
+      tab: 'market' | 'my_games' | 'viewer' = 'market',
+      preselect: { targetType: 'table' | 'tournament'; targetId: string } | null = null
+    ) => {
+      setPreselectedStreamTarget(preselect);
+      setStreamHubTab(tab);
+      setIsStreamHubOpen(true);
+    },
+    []
+  );
+
+  const closeLiveStreamHub = useCallback(() => {
+    setIsStreamHubOpen(false);
+    setActiveStreamId(null);
+    setPreselectedStreamTarget(null);
+  }, []);
+
+  const startLiveStream = useCallback(
+    (options: {
+      targetType: 'table' | 'tournament';
+      targetId: string;
+      title?: string;
+      hideHostHoleCards?: boolean;
+      requiresPassword?: boolean;
+      streamPassword?: string;
+    }): LiveStreamSession | null => {
+      const me = currentUserRef.current;
+      if (!me) return null;
+      if (!canBroadcastLiveStream(me)) {
+        pushNotification(
+          'Streaming Solo Lectura',
+          me.role === 'club_privado'
+            ? 'Activa tu cuota mensual de Club Privado para transmitir partidas en vivo.'
+            : 'Tu cuenta de Usuario Común puede ver cualquier transmisión en vivo, pero no emitir streamings.',
+          'warning'
+        );
+        return null;
+      }
+
+      const existing = liveStreams.find(
+        (s) => s.isLive && s.targetType === options.targetType && s.targetId === options.targetId
+      );
+      if (existing) {
+        setUnlockedStreamIds((prev) => (prev.includes(existing.id) ? prev : [...prev, existing.id]));
+        setActiveStreamId(existing.id);
+        setStreamHubTab('viewer');
+        setIsStreamHubOpen(true);
+        return existing;
+      }
+
+      let tableName = 'Mesa en Vivo';
+      let tableId = options.targetId;
+      let variant: PokerGameVariant = 'texas_holdem';
+      if (options.targetType === 'tournament') {
+        const tour = tournamentsRef.current.find((t) => t.id === options.targetId);
+        if (tour) {
+          tableName = tour.name;
+          variant = tour.variant;
+          tableId = `tour-table-${tour.id}`;
+        }
+      } else {
+        const tbl = tablesRef.current.find((t) => t.id === options.targetId);
+        if (tbl) {
+          tableName = tbl.name;
+          variant = tbl.variant;
+          tableId = tbl.id;
+        }
+      }
+
+      const cleanPwd = options.streamPassword?.trim() || '';
+      const isProtected = Boolean(options.requiresPassword && cleanPwd.length > 0);
+
+      const stream: LiveStreamSession = {
+        id: `stream-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        hostUserId: me.id,
+        hostUsername: me.username,
+        hostInitials: me.avatarInitials,
+        hostColor: me.avatarColor,
+        targetType: options.targetType,
+        targetId: options.targetId,
+        tableId,
+        title: options.title?.trim() || `En Vivo · ${tableName}`,
+        tableName,
+        variant,
+        hideHostHoleCards: options.hideHostHoleCards ?? true,
+        requiresPassword: isProtected,
+        streamPassword: isProtected ? cleanPwd : undefined,
+        viewerCount: 1,
+        isLive: true,
+        startedAt: new Date().toISOString(),
+        reactions: [],
+        chatMessages: [
+          {
+            id: `schat-${Date.now()}`,
+            senderId: 'system-broadcast',
+            senderName: 'Bunker Studio',
+            senderColor: '#E11D48',
+            text: isProtected
+              ? `Stream privado con contraseña iniciado para ${tableName}.`
+              : `Transmisión pública en vivo iniciada para ${tableName}.`,
+            timestamp: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
+          },
+        ],
+      };
+
+      setLiveStreams((prev) => [stream, ...prev]);
+      setUnlockedStreamIds((prev) => (prev.includes(stream.id) ? prev : [...prev, stream.id]));
+      setActiveStreamId(stream.id);
+      setStreamHubTab('viewer');
+      setIsStreamHubOpen(true);
+      void upsertLiveStreamToSupabase(stream);
+      syncBusRef.current?.emit({
+        type: 'STREAM_UPSERT',
+        senderTabId: TAB_CLIENT_ID,
+        stream,
+      });
+      soundEngine.playWin();
+      pushNotification(
+        isProtected ? 'Stream Privado Activo' : 'Transmisión Pública en Vivo',
+        `Transmitiendo ${tableName} en directo.`,
+        'success'
+      );
+      return stream;
+    },
+    [liveStreams, pushNotification]
+  );
+
+  const updateLiveStreamSettings = useCallback(
+    (
+      streamId: string,
+      patch: {
+        title?: string;
+        hideHostHoleCards?: boolean;
+        requiresPassword?: boolean;
+        streamPassword?: string;
+      }
+    ) => {
+      setLiveStreams((prev) =>
+        prev.map((s) => {
+          if (s.id !== streamId) return s;
+          const nextReqPwd =
+            patch.requiresPassword !== undefined ? patch.requiresPassword : Boolean(s.requiresPassword);
+          const nextPwd =
+            patch.streamPassword !== undefined ? patch.streamPassword.trim() : s.streamPassword;
+          const validProtected = nextReqPwd && Boolean(nextPwd);
+          const updated: LiveStreamSession = {
+            ...s,
+            title: patch.title?.trim() || s.title,
+            hideHostHoleCards:
+              patch.hideHostHoleCards !== undefined ? patch.hideHostHoleCards : s.hideHostHoleCards,
+            requiresPassword: validProtected,
+            streamPassword: validProtected ? nextPwd : undefined,
+          };
+          void upsertLiveStreamToSupabase(updated);
+          syncBusRef.current?.emit({
+            type: 'STREAM_UPSERT',
+            senderTabId: TAB_CLIENT_ID,
+            stream: updated,
+          });
+          return updated;
+        })
+      );
+      pushNotification('Configuración de Stream Guardada', 'Ajustes de transmisión actualizados en vivo.', 'success');
+    },
+    [pushNotification]
+  );
+
+  const stopLiveStream = useCallback(
+    (streamId: string) => {
+      const target = liveStreams.find((s) => s.id === streamId);
+      if (!target) return;
+      const ended: LiveStreamSession = {
+        ...target,
+        isLive: false,
+      };
+      setLiveStreams((prev) => prev.map((s) => (s.id === streamId ? ended : s)));
+      setActiveStreamId((cur) => (cur === streamId ? null : cur));
+      setStreamHubTab((cur) => (cur === 'viewer' ? 'my_games' : cur));
+      void upsertLiveStreamToSupabase(ended);
+      syncBusRef.current?.emit({
+        type: 'STREAM_UPSERT',
+        senderTabId: TAB_CLIENT_ID,
+        stream: ended,
+      });
+      pushNotification('Transmisión finalizada', `El streaming de ${target.tableName} ha terminado.`, 'info');
+    },
+    [liveStreams, pushNotification]
+  );
+
+  const toggleStreamHideHoleCards = useCallback((streamId: string) => {
+    setLiveStreams((prev) =>
+      prev.map((s) => {
+        if (s.id !== streamId) return s;
+        const updated: LiveStreamSession = {
+          ...s,
+          hideHostHoleCards: !s.hideHostHoleCards,
+        };
+        void upsertLiveStreamToSupabase(updated);
+        syncBusRef.current?.emit({
+          type: 'STREAM_UPSERT',
+          senderTabId: TAB_CLIENT_ID,
+          stream: updated,
+        });
+        return updated;
+      })
+    );
+  }, []);
+
+  const verifyAndWatchStream = useCallback(
+    (streamId: string, passwordInput = ''): boolean => {
+      const stream = liveStreams.find((s) => s.id === streamId);
+      if (!stream) return false;
+      const me = currentUserRef.current;
+      const isHost = Boolean(me && stream.hostUserId === me.id);
+      const alreadyUnlocked = unlockedStreamIds.includes(streamId);
+
+      if (stream.requiresPassword && !isHost && !alreadyUnlocked) {
+        if (passwordInput.trim() !== (stream.streamPassword ?? '').trim()) {
+          pushNotification('Acceso Denegado', 'La contraseña del stream es incorrecta.', 'error');
+          return false;
+        }
+      }
+
+      setUnlockedStreamIds((prev) => (prev.includes(streamId) ? prev : [...prev, streamId]));
+      setLiveStreams((prev) =>
+        prev.map((s) => {
+          if (s.id !== streamId) return s;
+          const updated: LiveStreamSession = {
+            ...s,
+            viewerCount: isHost ? s.viewerCount : s.viewerCount + 1,
+          };
+          void upsertLiveStreamToSupabase(updated);
+          syncBusRef.current?.emit({
+            type: 'STREAM_UPSERT',
+            senderTabId: TAB_CLIENT_ID,
+            stream: updated,
+          });
+          return updated;
+        })
+      );
+      setActiveStreamId(streamId);
+      setStreamHubTab('viewer');
+      setIsStreamHubOpen(true);
+      soundEngine.playNotification();
+      return true;
+    },
+    [liveStreams, unlockedStreamIds, pushNotification]
+  );
+
+  const watchLiveStream = useCallback(
+    (streamId: string) => {
+      const stream = liveStreams.find((s) => s.id === streamId);
+      if (!stream) return;
+      const me = currentUserRef.current;
+      const isHost = Boolean(me && stream.hostUserId === me.id);
+      const alreadyUnlocked = unlockedStreamIds.includes(streamId);
+
+      if (stream.requiresPassword && !isHost && !alreadyUnlocked) {
+        setActiveStreamId(streamId);
+        setStreamHubTab('market');
+        setIsStreamHubOpen(true);
+        return;
+      }
+
+      verifyAndWatchStream(streamId);
+    },
+    [liveStreams, unlockedStreamIds, verifyAndWatchStream]
+  );
+
+  const closeLiveStreamViewer = useCallback(() => {
+    setActiveStreamId(null);
+    setIsStreamHubOpen(false);
+    setPreselectedStreamTarget(null);
+  }, []);
+
+  const sendStreamChatMessage = useCallback((streamId: string, rawText: string) => {
+    const me = currentUserRef.current;
+    const clean = rawText.trim();
+    if (!me || !clean) return;
+    const msg: StreamChatMessage = {
+      id: `schat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      senderId: me.id,
+      senderName: me.username,
+      senderColor: me.avatarColor,
+      text: clean.slice(0, 240),
+      timestamp: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
+    };
+    setLiveStreams((prev) =>
+      prev.map((s) => {
+        if (s.id !== streamId) return s;
+        const updated: LiveStreamSession = {
+          ...s,
+          chatMessages: [...s.chatMessages, msg].slice(-60),
+        };
+        void upsertLiveStreamToSupabase(updated);
+        return updated;
+      })
+    );
+    syncBusRef.current?.emit({
+      type: 'STREAM_CHAT',
+      senderTabId: TAB_CLIENT_ID,
+      streamId,
+      message: msg,
+    });
+  }, []);
+
+  const sendStreamReaction = useCallback((streamId: string, emoji: string, label: string) => {
+    const me = currentUserRef.current;
+    if (!me) return;
+    const evt: StreamReactionEvent = {
+      id: `react-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      emoji,
+      label,
+      senderName: me.username,
+      createdAt: Date.now(),
+    };
+    setLiveStreams((prev) =>
+      prev.map((s) => {
+        if (s.id !== streamId) return s;
+        const updated: LiveStreamSession = {
+          ...s,
+          reactions: [...(s.reactions ?? []), evt].slice(-18),
+        };
+        void upsertLiveStreamToSupabase(updated);
+        syncBusRef.current?.emit({
+          type: 'STREAM_UPSERT',
+          senderTabId: TAB_CLIENT_ID,
+          stream: updated,
+        });
+        return updated;
+      })
+    );
+  }, []);
+
+  const copyStreamLink = useCallback(
+    (streamId: string) => {
+      const url = buildStreamSpectatorUrl(streamId);
+      try {
+        void navigator.clipboard.writeText(url);
+      } catch {
+        // ignore
+      }
+      pushNotification('Enlace de Streaming Copiado', 'Comparte la URL con tus amigos para ver la mesa en vivo.', 'success');
+    },
+    [pushNotification]
+  );
+
+  const getStreamStateForSession = useCallback(
+    (stream: LiveStreamSession) => {
+      if (stream.targetType === 'tournament') {
+        const tournament = tournaments.find((t) => t.id === stream.targetId) ?? null;
+        const table = tables.find((t) => t.id === `tour-table-${stream.targetId}`) ?? null;
+        const game = table ? sessionsMap[table.id] ?? null : null;
+        const clock =
+          eventClocks.find((c) => c.targetType === 'tournament' && c.targetId === stream.targetId) ?? null;
+        return { table, tournament, game, clock };
+      }
+      const table = tables.find((t) => t.id === stream.targetId) ?? null;
+      const game = table ? sessionsMap[table.id] ?? null : null;
+      const clock =
+        eventClocks.find((c) => c.targetType === 'table' && c.targetId === stream.targetId) ?? null;
+      return { table, tournament: null, game, clock };
+    },
+    [tables, tournaments, sessionsMap, eventClocks]
+  );
+
   const leaderboard = useMemo<LeaderboardEntry[]>(() => {
     const humanEntries: LeaderboardEntry[] = users.map((u) => {
       const hp = u.stats.handsPlayed;
@@ -4688,6 +6859,8 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         leaguePoints: u.leaguePoints,
         quickPoints: u.quickPoints,
         tournamentPoints: u.tournamentPoints,
+        weeklyPoints: u.stats.weeklyPoints ?? Math.round(u.leaguePoints * 0.34),
+        tournamentPointsByFormat: u.stats.tournamentPointsByFormat ?? {},
         pointsBalance: u.pointsBalance,
         handsPlayed: hp,
         quickHandsWon: u.stats.quickHandsWon,
@@ -4751,6 +6924,7 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
 
       setSeasonRewards((prev) => [record, ...prev].slice(0, 12));
+      void insertSeasonRewardToSupabase(user.id, record);
       setActiveSeasonMonth(nextMonthKey);
 
       setUsers((prev) =>
@@ -4817,8 +6991,15 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
   const daysLeftInSeason = useMemo(() => getDaysRemainingInMonth(), []);
 
+  const allUsers = useMemo(
+    () =>
+      users.map(({ password: _p, passwordHash: _ph, ...safe }) => safe),
+    [users]
+  );
+
   const value: PokerAppContextValue = {
     currentUser,
+    allUsers,
     isAuthLoading,
     authError,
     clearAuthError,
@@ -4828,6 +7009,9 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     logout,
     updateProfile,
     rechargePracticePoints,
+    resetFriendlyPoints,
+    payClubMonthlyFee,
+    adminUpdateUserAccount,
     activeView,
     setActiveView,
     inspectedPlayerId,
@@ -4839,10 +7023,13 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     activeTable,
     createTable,
     updateTableConfig,
+    deleteTable,
     createTournament,
     updateTournament,
+    deleteTournament,
     createLeague,
     updateLeague,
+    deleteLeague,
     createPrivateClub,
     updatePrivateClub,
     regenerateClubCode,
@@ -4850,7 +7037,9 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     leavePrivateClub,
     removeClubMember,
     createClubTable,
+    adjustClubTableBlinds,
     joinTable,
+    leaveFriendlyMatch,
     joinLeague,
     joinTournament,
     preRegisterTournament,
@@ -4874,6 +7063,43 @@ export const PokerAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     stepEventClockLevel,
     jumpEventClockRow,
     updateEventClockCounters,
+    updateClockLevelsLive,
+    friends,
+    directMessages,
+    gameInvites,
+    searchablePlayers,
+    unreadSocialCount,
+    showFriendsModal,
+    friendsModalTab,
+    activeDmPeerId,
+    openFriendsModal,
+    closeFriendsModal,
+    sendFriendRequest,
+    respondFriendRequest,
+    removeFriend,
+    sendDirectMessage,
+    markConversationRead,
+    sendGameInvite,
+    respondGameInvite,
+    liveStreams,
+    activeStreamId,
+    isStreamHubOpen,
+    streamHubTab,
+    preselectedStreamTarget,
+    unlockedStreamIds,
+    openLiveStreamHub,
+    closeLiveStreamHub,
+    startLiveStream,
+    updateLiveStreamSettings,
+    stopLiveStream,
+    toggleStreamHideHoleCards,
+    watchLiveStream,
+    verifyAndWatchStream,
+    closeLiveStreamViewer,
+    sendStreamChatMessage,
+    sendStreamReaction,
+    copyStreamLink,
+    getStreamStateForSession,
     openTableSummaries,
     switchOpenTable,
     addQuickMultiTable,

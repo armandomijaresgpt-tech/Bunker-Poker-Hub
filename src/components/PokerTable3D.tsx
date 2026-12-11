@@ -9,11 +9,13 @@ import {
   Copy,
   Crown,
   History,
+  LogOut,
   MessageSquare,
   Mic,
   MicOff,
   Plus,
   Rabbit,
+  Radio,
   RefreshCw,
   Scale,
   Send,
@@ -42,11 +44,15 @@ import {
 import { VARIANT_LABELS, evaluateBestHand, formatRank, isRedSuit, suitSymbol } from '../utils/pokerEngine';
 import {
   CardSparkSystem3D,
+  ChipSlidePool3D,
   PlayerAvatarPool,
   applyAvatarCustomization,
   createCardSparkSystem3D,
+  createChipSlidePool3D,
   createPlayerAvatarPool,
 } from '../utils/threePokerActors';
+import { DEFAULT_FRIENDLY_POINTS, canBroadcastLiveStream } from '../utils/authCrypto';
+import { triggerHaptic } from '../utils/haptics';
 import { SASORI_LOGO_URL } from './BrandMark';
 import { CardSqueezeModal } from './CardSqueezeModal';
 import {
@@ -61,6 +67,7 @@ import { PlayingCard } from './PlayingCard';
 import { RecentHandsSummary } from './RecentHandsSummary';
 import { TableBettingConsole } from './TableBettingConsole';
 import { TableCustomizationModal } from './TableCustomizationModal';
+import { useMobileLandscapeState } from '../utils/mobileOrientation';
 
 type CameraPreset = 'overhead' | 'first_person' | 'orbital';
 
@@ -151,65 +158,73 @@ function getSeatWorldCoords(seatIndex: number, totalSeats: number): [number, num
   return [Math.cos(angle) * rx, Math.sin(angle) * rz];
 }
 
-function getSeatOverlayPosition(seatIndex: number, totalSeats: number): React.CSSProperties {
+function getSeatOverlayPosition(
+  seatIndex: number,
+  totalSeats: number,
+  isCompactLandscape = false
+): React.CSSProperties {
+  const sideGap = isCompactLandscape ? '6px' : '10px';
+  const lowSideBottom = isCompactLandscape ? '86px' : '164px';
+  const topEdge = isCompactLandscape ? '4px' : '6px';
+
   if (totalSeats === 2) {
     if (seatIndex === 0) return { bottom: '8px', left: '50%', transform: 'translateX(-50%)' };
-    return { top: '6px', left: '50%', transform: 'translateX(-50%)' };
+    return { top: topEdge, left: '50%', transform: 'translateX(-50%)' };
   }
   if (totalSeats === 3) {
     const pos3: React.CSSProperties[] = [
       { bottom: '8px', left: '50%', transform: 'translateX(-50%)' },
-      { top: '34%', left: '10px' },
-      { top: '34%', right: '10px' },
+      { top: isCompactLandscape ? '30%' : '34%', left: sideGap },
+      { top: isCompactLandscape ? '30%' : '34%', right: sideGap },
     ];
     return pos3[seatIndex % pos3.length];
   }
   if (totalSeats <= 6) {
     const positions: React.CSSProperties[] = [
       { bottom: '8px', left: '50%', transform: 'translateX(-50%)' },
-      { bottom: '164px', left: '10px' },
-      { top: '13%', left: '10px' },
-      { top: '6px', left: '50%', transform: 'translateX(-50%)' },
-      { top: '13%', right: '10px' },
-      { bottom: '164px', right: '10px' },
+      { bottom: lowSideBottom, left: sideGap },
+      { top: isCompactLandscape ? '16%' : '13%', left: sideGap },
+      { top: topEdge, left: '50%', transform: 'translateX(-50%)' },
+      { top: isCompactLandscape ? '16%' : '13%', right: sideGap },
+      { bottom: lowSideBottom, right: sideGap },
     ];
     return positions[seatIndex % positions.length];
   }
   if (totalSeats === 7) {
     const pos7: React.CSSProperties[] = [
       { bottom: '8px', left: '50%', transform: 'translateX(-50%)' },
-      { bottom: '164px', left: '10px' },
-      { top: '15%', left: '10px' },
-      { top: '6px', left: '33%', transform: 'translateX(-50%)' },
-      { top: '6px', left: '67%', transform: 'translateX(-50%)' },
-      { top: '15%', right: '10px' },
-      { bottom: '164px', right: '10px' },
+      { bottom: lowSideBottom, left: sideGap },
+      { top: isCompactLandscape ? '18%' : '15%', left: sideGap },
+      { top: topEdge, left: '33%', transform: 'translateX(-50%)' },
+      { top: topEdge, left: '67%', transform: 'translateX(-50%)' },
+      { top: isCompactLandscape ? '18%' : '15%', right: sideGap },
+      { bottom: lowSideBottom, right: sideGap },
     ];
     return pos7[seatIndex % pos7.length];
   }
   if (totalSeats === 8) {
     const pos8: React.CSSProperties[] = [
       { bottom: '8px', left: '50%', transform: 'translateX(-50%)' },
-      { bottom: '164px', left: '10px' },
-      { top: '39%', left: '10px' },
-      { top: '11%', left: '10px' },
-      { top: '6px', left: '34%', transform: 'translateX(-50%)' },
-      { top: '6px', left: '66%', transform: 'translateX(-50%)' },
-      { top: '16%', right: '10px' },
-      { bottom: '164px', right: '10px' },
+      { bottom: lowSideBottom, left: sideGap },
+      { top: isCompactLandscape ? '35%' : '39%', left: sideGap },
+      { top: isCompactLandscape ? '9%' : '11%', left: sideGap },
+      { top: topEdge, left: '34%', transform: 'translateX(-50%)' },
+      { top: topEdge, left: '66%', transform: 'translateX(-50%)' },
+      { top: isCompactLandscape ? '15%' : '16%', right: sideGap },
+      { bottom: lowSideBottom, right: sideGap },
     ];
     return pos8[seatIndex % pos8.length];
   }
   const pos9: React.CSSProperties[] = [
     { bottom: '8px', left: '50%', transform: 'translateX(-50%)' },
-    { bottom: '164px', left: '10px' },
-    { top: '39%', left: '10px' },
-    { top: '11%', left: '10px' },
-    { top: '6px', left: '33%', transform: 'translateX(-50%)' },
-    { top: '6px', left: '67%', transform: 'translateX(-50%)' },
-    { top: '11%', right: '10px' },
-    { top: '39%', right: '10px' },
-    { bottom: '164px', right: '10px' },
+    { bottom: lowSideBottom, left: sideGap },
+    { top: isCompactLandscape ? '35%' : '39%', left: sideGap },
+    { top: isCompactLandscape ? '9%' : '11%', left: sideGap },
+    { top: topEdge, left: '33%', transform: 'translateX(-50%)' },
+    { top: topEdge, left: '67%', transform: 'translateX(-50%)' },
+    { top: isCompactLandscape ? '9%' : '11%', right: sideGap },
+    { top: isCompactLandscape ? '35%' : '39%', right: sideGap },
+    { bottom: lowSideBottom, right: sideGap },
   ];
   return pos9[seatIndex % pos9.length];
 }
@@ -692,11 +707,19 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
     chatMessages,
     sendTableChat,
     copyRoomInvite,
+    liveStreams,
+    openLiveStreamHub,
+    watchLiveStream,
+    openFriendsModal,
     pushNotification,
     rebuyTableStack,
+    leaveFriendlyMatch,
     currentUser,
   } = usePokerApp();
 
+  const isFriendlyTable = Boolean(activeTable.isFriendly);
+  const canStream = canBroadcastLiveStream(currentUser);
+  const { isCompactLandscape } = useMobileLandscapeState();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const raiseTargetRef = useRef<number>(bigBlind * 2);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('orbital');
@@ -748,7 +771,9 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
     }[]
   >([]);
   const seatCardMeshesRef = useRef<THREE.Mesh[][]>([]);
-  const seatCardTargetsRef = useRef<{ x: number; z: number; rotY: number; visible: boolean }[][]>([]);
+  const seatCardTargetsRef = useRef<
+    { x: number; z: number; rotY: number; visible: boolean; isShowdownLift?: boolean }[][]
+  >([]);
 
   const feltMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const cardBackMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
@@ -768,6 +793,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
   const refereeGestureTimerRef = useRef<number>(0);
 
   const cardSparksRef = useRef<CardSparkSystem3D | null>(null);
+  const chipSlidePoolRef = useRef<ChipSlidePool3D | null>(null);
   const playerAvatarPoolRef = useRef<PlayerAvatarPool | null>(null);
 
   const snapCamRenderRef = useRef<(() => HTMLCanvasElement | null) | null>(null);
@@ -917,11 +943,14 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
     (humanSeat?.points ?? 0) < bigBlind * 5 &&
     (phase === 'waiting' || phase === 'showdown');
 
-  // Spawn Framer Motion 3D parabolic chip flights whenever any seat commits chips
+  // Spawn Framer Motion + 3D WebGL parabolic chip slides whenever any seat commits chips
   useEffect(() => {
     if (prevFlightHandRef.current !== handNumber) {
       prevFlightHandRef.current = handNumber;
       prevBetsRef.current.clear();
+      if (handNumber > 0) {
+        triggerHaptic('card_deal', preferences.hapticsEnabled);
+      }
     }
 
     const newFlights: ChipFlightEvent[] = [];
@@ -938,11 +967,16 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
           amount: delta,
           isAllIn: s.allIn,
         });
+
+        const [wx, wz] = getSeatWorldCoords(visualIdx, totalLen);
+        const chipCount = s.allIn ? 6 : delta >= 500 ? 5 : delta >= 150 ? 4 : 3;
+        chipSlidePoolRef.current?.launchSlide(wx * 0.68, wz * 0.68, 0, -0.55, chipCount, false);
       }
       prevBetsRef.current.set(s.id, s.totalBetInHand);
     }
 
     if (newFlights.length > 0) {
+      triggerHaptic('chip_slide', preferences.hapticsEnabled);
       setChipFlights((cur) => [...cur.slice(-8), ...newFlights]);
       const timer = window.setTimeout(() => {
         const ids = new Set(newFlights.map((f) => f.id));
@@ -950,7 +984,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
       }, 950);
       return () => window.clearTimeout(timer);
     }
-  }, [seats, handNumber, localHumanSeatIndex]);
+  }, [seats, handNumber, localHumanSeatIndex, preferences.hapticsEnabled]);
 
   useEffect(() => {
     if (!humanSeat || phase === 'waiting' || handNumber === 0) {
@@ -970,12 +1004,18 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
       if (lastAwardedShowdownRef.current !== showdownKey && pot > 0 && winningSeats.length > 0) {
         lastAwardedShowdownRef.current = showdownKey;
         const perWinnerAmount = Math.max(1, Math.round(pot / winningSeats.length));
-        const awards: PotAwardEvent[] = winningSeats.map((ws, idx) => ({
-          id: `award-${handNumber}-${ws.id}-${idx}-${Date.now()}`,
-          winnerSeatIndex: (ws.seatIndex - localHumanSeatIndex + totalLen) % totalLen,
-          totalSeats: seats.length,
-          amount: perWinnerAmount,
-        }));
+        const awards: PotAwardEvent[] = winningSeats.map((ws, idx) => {
+          const visualIdx = (ws.seatIndex - localHumanSeatIndex + totalLen) % totalLen;
+          const [wx, wz] = getSeatWorldCoords(visualIdx, totalLen);
+          chipSlidePoolRef.current?.launchSlide(0, -0.55, wx * 0.68, wz * 0.68, 7, true);
+          return {
+            id: `award-${handNumber}-${ws.id}-${idx}-${Date.now()}`,
+            winnerSeatIndex: visualIdx,
+            totalSeats: seats.length,
+            amount: perWinnerAmount,
+          };
+        });
+        triggerHaptic('pot_win', preferences.hapticsEnabled);
         setPotAwards(awards);
         const clearTimer = window.setTimeout(() => {
           const ids = new Set(awards.map((a) => a.id));
@@ -1109,6 +1149,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
 
     const prevCount = prevCommunityCountRef.current;
     if (communityCards.length > prevCount) {
+      triggerHaptic('card_flip', preferences.hapticsEnabled);
       setSparksBurst({
         key: `community-deal-${handNumber}-${communityCards.length}`,
         mode: 'community_deal',
@@ -1249,15 +1290,17 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
           m.position.set(SHOE_POS.x, SHOE_POS.y + 0.12, SHOE_POS.z);
         }
         const spread = cIdx === 0 ? -1 : 1;
+        const isWinnerShow = phase === 'showdown' && winnerIds.includes(seat.id);
         targets[cIdx] = {
           x: wx * 0.72 + cardOffsetX * spread,
           z: wz * 0.72 + cardOffsetZ * spread,
           rotY: baseAngle + spread * 0.12,
           visible: true,
+          isShowdownLift: isWinnerShow || (phase === 'showdown' && !seat.folded),
         };
       });
     }
-  }, [handNumber, seats, phase, localHumanSeatIndex]);
+  }, [handNumber, seats, phase, winnerIds, localHumanSeatIndex]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -1857,6 +1900,10 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
     scene.add(cardSparks.points);
     cardSparksRef.current = cardSparks;
 
+    const chipSlidePool = createChipSlidePool3D(28);
+    scene.add(chipSlidePool.group);
+    chipSlidePoolRef.current = chipSlidePool;
+
     const avatarPool = createPlayerAvatarPool();
     scene.add(avatarPool.group);
     playerAvatarPoolRef.current = avatarPool;
@@ -2096,6 +2143,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
       });
 
       cardSparks.update(dt);
+      chipSlidePool.update(dt);
 
       // Animate 3D Seated Player Avatars (breathing, active turn lean & gesture, winner celebration)
       const isFirstPersonCam = cameraPresetRef.current === 'first_person';
@@ -2155,9 +2203,11 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
           const tgt = seatCardTargetsRef.current[sIdx]?.[cIdx];
           if (!sc.visible || !tgt?.visible) return;
           sc.position.x = THREE.MathUtils.damp(sc.position.x, tgt.x, 8, dt);
-          sc.position.y = THREE.MathUtils.damp(sc.position.y, 0.246 + cIdx * 0.008, 10, dt);
+          const targetY = tgt.isShowdownLift ? 0.34 + cIdx * 0.016 : 0.246 + cIdx * 0.008;
+          sc.position.y = THREE.MathUtils.damp(sc.position.y, targetY, 9, dt);
           sc.position.z = THREE.MathUtils.damp(sc.position.z, tgt.z, 8, dt);
           sc.rotation.y = THREE.MathUtils.damp(sc.rotation.y, tgt.rotY, 8, dt);
+          sc.rotation.x = THREE.MathUtils.damp(sc.rotation.x, tgt.isShowdownLift ? -0.36 : 0, 8, dt);
         });
       });
 
@@ -2277,6 +2327,8 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
 
       cardSparks.dispose();
       cardSparksRef.current = null;
+      chipSlidePool.dispose();
+      chipSlidePoolRef.current = null;
       avatarPool.dispose();
       playerAvatarPoolRef.current = null;
 
@@ -2388,270 +2440,552 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
       onPointerMove={handlePointerMove}
       className="relative flex-1 w-full h-full min-h-0 rounded-2xl overflow-hidden border border-[#E2BD6C]/25 bg-[#08090C] shadow-[0_24px_60px_rgba(0,0,0,0.65)] flex flex-col"
     >
-      {/* Top Menu Command Bar: Left Table/League · Center Balance/Pot/Hand · Right Speed/Clock/Camera + Row 2 Crónica/Árbitro */}
+      {/* Top Menu Command Bar: Single ultra-compact row on landscape phones; full 2-row bar on desktop */}
       <div className="relative z-30 shrink-0 bg-[#0A0C10]/96 border-b border-white/10">
-        {/* Row 1 */}
-        <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 px-3 py-1.5">
-          {/* Left: Table, Variant, Blinds, Phase & League */}
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0 text-xs shrink-0">
-            <span className="font-display font-semibold text-white truncate max-w-[130px] xl:max-w-[175px]">
-              {tableName}
-            </span>
-            <span className="text-slate-600" aria-hidden="true">·</span>
-            <GameTooltip
-              title={`Modalidad: ${VARIANT_LABELS[variant]}`}
-              content={VARIANT_TOOLTIPS[variant]}
-              side="bottom"
-              align="left"
-            >
-              <span className="text-[#E2BD6C] font-medium cursor-help whitespace-nowrap">
-                {VARIANT_LABELS[variant]}
+        {isCompactLandscape ? (
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 text-[10px]">
+            {/* Left: Table, Blinds & Turn Clock */}
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="font-display font-semibold text-white truncate max-w-[92px]">
+                {tableName}
               </span>
-            </GameTooltip>
-            <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="text-slate-300 font-mono tabular-nums whitespace-nowrap">
-              {smallBlind}/{bigBlind} pts
-              {gameState.ante > 0 ? ` (A ${gameState.ante})` : ''}
-            </span>
-            <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
-            <span className="text-slate-400 hidden sm:inline whitespace-nowrap">{phaseLabel}</span>
-
-            <GameTooltip
-              title="Liga Asociada"
-              content="Las manos ganadas en esta mesa suman puntos directamente en la clasificación de esta liga."
-              side="bottom"
-              align="left"
-            >
-              <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#121620] border border-[#E2BD6C]/25 text-[10px] font-medium text-slate-200 truncate max-w-[150px] cursor-help">
-                <Award className="w-3 h-3 text-[#E2BD6C] shrink-0" />
-                <span className="truncate">{activeTable.leagueName ?? 'Mesa Libre'}</span>
+              <span className="text-slate-600">·</span>
+              <span className="font-mono text-[#E2BD6C] font-bold tabular-nums whitespace-nowrap">
+                {smallBlind}/{bigBlind}
               </span>
-            </GameTooltip>
-          </div>
-
-          {/* Center: Reserva, En Mesa (+ Rebuy), Bote */}
-          <div className="order-3 xl:order-2 w-full xl:w-auto flex-1 flex flex-wrap sm:flex-nowrap items-center justify-center gap-1.5 min-w-0">
-            <GameTooltip
-              title="Reserva Total de Puntos"
-              content="Tu saldo global acumulado en el club. Se actualiza en tiempo real al finalizar cada mano o torneo."
-              side="bottom"
-            >
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#12151E]/95 border border-[#E2BD6C]/25 cursor-help shrink-0">
-                <span className="text-[9px] uppercase tracking-wider text-slate-400">Reserva</span>
-                <motion.span
-                  key={currentUser?.pointsBalance ?? 0}
-                  initial={{ scale: 0.95 }}
-                  animate={{ scale: 1 }}
-                  className="font-mono text-xs font-bold text-[#E2BD6C] tabular-nums"
-                >
-                  {(currentUser?.pointsBalance ?? 0).toLocaleString('es-ES')} pts
-                </motion.span>
-              </div>
-            </GameTooltip>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <GameTooltip
-                title="Fichas en Mesa"
-                content="Puntos disponibles en tu asiento actual para apostar durante esta sesión."
-                side="bottom"
-              >
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#12151E]/95 border border-emerald-500/25 cursor-help">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-400">En Mesa</span>
-                  <span className="font-mono text-xs font-bold text-emerald-400 tabular-nums">
-                    {(humanSeat?.points ?? 0).toLocaleString('es-ES')} pts
-                  </span>
-                </div>
-              </GameTooltip>
-
-              {needsRebuy && (
-                <GameTooltip
-                  title="Recarga Rápida"
-                  content="Repone tus fichas en mesa hasta el máximo permitido usando tu reserva."
-                  side="bottom"
-                >
-                  <button
-                    type="button"
-                    onClick={rebuyTableStack}
-                    className="px-2 py-1 rounded-lg bg-[#E2BD6C]/20 hover:bg-[#E2BD6C]/30 border border-[#E2BD6C]/45 text-[10px] font-semibold text-[#F3D68A] flex items-center gap-1 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>Recargar</span>
-                  </button>
-                </GameTooltip>
+              {phase !== 'waiting' && phase !== 'showdown' && activeSeatIndex !== null && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#141720] border border-[#E2BD6C]/35 font-mono font-bold text-white tabular-nums">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      turnSecondsLeft <= 5 ? 'bg-rose-500 animate-ping' : 'bg-emerald-400'
+                    }`}
+                  />
+                  {String(Math.max(0, turnSecondsLeft)).padStart(2, '0')}s
+                </span>
               )}
             </div>
 
-            <GameTooltip
-              title="Bote Actual"
-              content="Total de puntos apostados en la mano actual que se repartirán en el showdown."
-              side="bottom"
-            >
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#12151E]/95 border border-amber-400/25 cursor-help shrink-0">
-                <span className="text-[9px] uppercase tracking-wider text-slate-400">Bote</span>
-                <span className="font-mono text-xs font-bold text-amber-300 tabular-nums">
-                  {pot.toLocaleString('es-ES')} pts
+            {/* Center: Reserva, En Mesa, Bote */}
+            <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#12151E] border border-[#E2BD6C]/25">
+                <span className="text-[8px] uppercase text-slate-400">Mesa</span>
+                <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                  {(humanSeat?.points ?? 0).toLocaleString('es-ES')}
                 </span>
               </div>
-            </GameTooltip>
-          </div>
-
-          {/* Right: Turn Clock, Invite Share & 3D Camera Angles */}
-          <div className="order-2 xl:order-3 flex items-center gap-1.5 shrink-0 relative">
-            {phase !== 'waiting' && phase !== 'showdown' && activeSeatIndex !== null && (
-              <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#141720] border border-[#E2BD6C]/35">
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    turnSecondsLeft <= 5 ? 'bg-rose-500 animate-ping' : 'bg-emerald-400'
-                  }`}
-                />
-                <span className="font-mono text-xs font-bold text-white tabular-nums">
-                  00:{String(Math.max(0, turnSecondsLeft)).padStart(2, '0')}
-                </span>
-              </div>
-            )}
-
-            <GameTooltip
-              title="Invitar Jugadores Reales"
-              content={`Comparte el código ${activeTable.inviteCode ?? activeTable.id} o el enlace directo para que otros jugadores se sienten contigo en esta mesa.`}
-              side="bottom"
-              align="right"
-            >
-              <button
-                type="button"
-                onClick={() =>
-                  copyRoomInvite(activeTable.inviteCode || activeTable.id, activeTable.name)
-                }
-                className="px-2 py-1 rounded-lg bg-[#141720] hover:bg-[#1E2332] border border-[#E2BD6C]/35 text-[10px] sm:text-[11px] font-semibold text-[#F3D68A] flex items-center gap-1 cursor-pointer transition-colors"
-              >
-                <Share2 className="w-3 h-3 shrink-0" />
-                <span className="hidden sm:inline">
-                  {activeTable.inviteCode ?? 'Invitar'}
-                </span>
-              </button>
-            </GameTooltip>
-
-            <div className="flex items-center gap-0.5 sm:gap-1 p-0.5 rounded-lg bg-[#141720] border border-white/10">
-              <Camera className="w-3.5 h-3.5 text-slate-400 ml-1 sm:ml-1.5 mr-0.5 hidden sm:block" />
-              {(['overhead', 'first_person', 'orbital'] as CameraPreset[]).map((preset) => (
-                <GameTooltip
-                  key={preset}
-                  title={CAMERA_PRESETS[preset].label}
-                  content={CAMERA_PRESETS[preset].tip}
-                  side="bottom"
-                  align="right"
+              {needsRebuy && (
+                <button
+                  type="button"
+                  onClick={rebuyTableStack}
+                  className="px-1.5 py-0.5 rounded bg-[#E2BD6C]/20 border border-[#E2BD6C]/45 font-semibold text-[#F3D68A] cursor-pointer"
                 >
+                  Recargar
+                </button>
+              )}
+              <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#12151E] border border-amber-400/25">
+                <span className="text-[8px] uppercase text-slate-400">Bote</span>
+                <span className="font-mono font-bold text-amber-300 tabular-nums">
+                  {pot.toLocaleString('es-ES')}
+                </span>
+              </div>
+            </div>
+
+            {/* Right: Camera, + Jugador, En Vivo, Últimas 5, Invitar */}
+            <div className="flex items-center gap-1 shrink-0">
+              {isFriendlyTable && (
+                <button
+                  type="button"
+                  onClick={() => leaveFriendlyMatch(activeTable.id)}
+                  title="Salir de partida amistosa y restablecer 20,000 pts"
+                  className="px-1.5 py-0.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-semibold flex items-center gap-0.5 cursor-pointer"
+                >
+                  <LogOut className="w-3 h-3" />
+                  <span>Salir</span>
+                </button>
+              )}
+
+              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#141720] border border-white/10">
+                {(['overhead', 'first_person', 'orbital'] as CameraPreset[]).map((preset) => (
                   <button
+                    key={preset}
                     type="button"
                     onClick={() => setCameraPreset(preset)}
-                    className={`px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`px-1.5 py-0.5 text-[9px] font-semibold rounded transition-colors cursor-pointer ${
                       cameraPreset === preset
-                        ? 'bg-rose-600 text-white shadow-[0_0_12px_rgba(225,29,72,0.45)]'
+                        ? 'bg-rose-600 text-white'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
                     {CAMERA_PRESETS[preset].shortLabel}
                   </button>
-                </GameTooltip>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Row 2: Dictamen Árbitro 3D, Blind Level, + Jugador, En Vivo & Últimas 5 Manos */}
-        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-1 bg-[#07090E]/96 border-t border-white/8 text-[11px]">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <GameTooltip
-              title="Dictamen del Árbitro 3D"
-              content="Supervisa las reglas de la modalidad, valida subidas y calcula botes principales y secundarios."
-              side="bottom"
-              align="left"
-              className="min-w-0 flex-1"
-            >
-              <div className="flex items-center gap-1.5 min-w-0 cursor-help">
-                <Scale className="w-3.5 h-3.5 text-[#E2BD6C] shrink-0" />
-                <span className="text-[#F3D68A] font-semibold shrink-0 hidden md:inline">
-                  Árbitro 3D:
-                </span>
-                <span className="text-slate-300 truncate">{refereeRuling}</span>
+                ))}
               </div>
-            </GameTooltip>
 
-            {isTourMode && (
-              <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded bg-emerald-500/12 border border-emerald-400/25 text-[10px] font-mono text-emerald-300 shrink-0 tabular-nums">
-                Nivel {gameState.blindLevel} ({gameState.handsInCurrentLevel}/{gameState.handsPerLevel}) · Vivos {aliveCount}/{seats.length}
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-mono text-emerald-300">
-              <Users className="w-3 h-3 shrink-0" />
-              <span>{realPlayersCount} reales</span>
-            </span>
-
-            <GameTooltip
-              title={seats.length >= 9 ? 'Mesa Completa (9/9)' : 'Añadir Jugador de Práctica'}
-              content={
-                seats.length >= 9
-                  ? 'La mesa alcanzó el límite de 9 jugadores simultáneos.'
-                  : `Sienta un jugador adicional en la mesa (${seats.length}/9 asientos ocupados).`
-              }
-              side="bottom"
-              align="right"
-            >
               <button
                 type="button"
                 disabled={seats.length >= 9}
                 onClick={addPlayerToTable}
-                className="px-2.5 py-0.5 rounded-md border border-[#E2BD6C]/35 bg-[#141722] hover:bg-[#1E2332] disabled:opacity-45 disabled:cursor-not-allowed text-[11px] font-semibold text-[#F3D68A] flex items-center gap-1 cursor-pointer transition-colors"
+                aria-label="Añadir jugador"
+                className="px-1.5 py-0.5 rounded-md border border-[#E2BD6C]/35 bg-[#141722] disabled:opacity-45 text-[#F3D68A] font-semibold flex items-center gap-0.5 cursor-pointer"
               >
-                <UserPlus className="w-3 h-3 shrink-0" />
-                <span>+ Jugador</span>
-                <span className="font-mono text-[10px] text-slate-300">({seats.length}/9)</span>
+                <UserPlus className="w-3 h-3" />
+                <span>{seats.length}/9</span>
               </button>
-            </GameTooltip>
-            <GameTooltip
-              title="Registro En Vivo"
-              content="Despliega el historial en tiempo real de todas las acciones de la mano actual."
-              side="bottom"
-              align="right"
-            >
+
               <button
                 type="button"
                 onClick={() => setTopDrawerTab((cur) => (cur === 'feed' ? null : 'feed'))}
-                className={`px-2.5 py-0.5 rounded-md border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                aria-label="Registro En Vivo"
+                className={`px-1.5 py-0.5 rounded-md border flex items-center gap-0.5 cursor-pointer ${
                   topDrawerTab === 'feed'
                     ? 'bg-rose-600 border-rose-400 text-white'
-                    : 'bg-[#121620] hover:bg-[#1A202E] border-white/12 text-slate-200'
+                    : 'bg-[#121620] border-white/12 text-slate-200'
                 }`}
               >
                 <TrendingUp className="w-3 h-3 text-rose-400" />
-                <span>En Vivo</span>
-                <span className="font-mono text-[10px] opacity-75">({gameState.actionFeed.length})</span>
+                <span className="font-mono">{gameState.actionFeed.length}</span>
               </button>
-            </GameTooltip>
 
-            <GameTooltip
-              title="Últimas 5 Manos"
-              content="Resumen de tus últimas 5 manos jugadas con resultado (Ganador/Perdedor) y total del bote."
-              side="bottom"
-              align="right"
-            >
               <button
                 type="button"
                 onClick={() => setTopDrawerTab((cur) => (cur === 'last5' ? null : 'last5'))}
-                className={`px-2.5 py-0.5 rounded-md border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                aria-label="Últimas 5 manos"
+                className={`px-1.5 py-0.5 rounded-md border flex items-center cursor-pointer ${
                   topDrawerTab === 'last5'
                     ? 'bg-[#E2BD6C] border-[#F3D68A] text-slate-950'
-                    : 'bg-[#121620] hover:bg-[#1A202E] border-white/12 text-slate-200'
+                    : 'bg-[#121620] border-white/12 text-slate-200'
                 }`}
               >
                 <History className="w-3 h-3 text-[#E2BD6C]" />
-                <span>Últimas 5 Manos</span>
               </button>
-            </GameTooltip>
+
+              {(() => {
+                const tableStream = liveStreams.find(
+                  (s) =>
+                    s.isLive &&
+                    ((s.targetType === 'table' && s.targetId === activeTable.id) ||
+                      (activeTable.id.startsWith('tour-table-') &&
+                        s.targetType === 'tournament' &&
+                        `tour-table-${s.targetId}` === activeTable.id))
+                );
+                if (!tableStream && !canStream) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      tableStream
+                        ? watchLiveStream(tableStream.id)
+                        : openLiveStreamHub('my_games', {
+                            targetType: activeTable.id.startsWith('tour-table-')
+                              ? 'tournament'
+                              : 'table',
+                            targetId: activeTable.id.startsWith('tour-table-')
+                              ? activeTable.id.replace('tour-table-', '')
+                              : activeTable.id,
+                          })
+                    }
+                    aria-label="Transmitir partida"
+                    className={`px-1.5 py-0.5 rounded-md border flex items-center cursor-pointer ${
+                      tableStream
+                        ? 'bg-rose-600 border-rose-400 text-white'
+                        : 'bg-[#141720] border-rose-500/40 text-rose-300'
+                    }`}
+                  >
+                    <Radio className={`w-3 h-3 ${tableStream ? 'animate-pulse' : ''}`} />
+                  </button>
+                );
+              })()}
+
+              <button
+                type="button"
+                onClick={() => openFriendsModal('friends')}
+                aria-label="Invitar amigos"
+                className="px-1.5 py-0.5 rounded-md bg-[#141720] border border-emerald-500/35 text-emerald-300 flex items-center cursor-pointer"
+              >
+                <Users className="w-3 h-3" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  copyRoomInvite(activeTable.inviteCode || activeTable.id, activeTable.name)
+                }
+                aria-label="Invitar jugadores"
+                className="px-1.5 py-0.5 rounded-md bg-[#141720] border border-[#E2BD6C]/35 text-[#F3D68A] flex items-center cursor-pointer"
+              >
+                <Share2 className="w-3 h-3" />
+              </button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <>
+            {/* Row 1 */}
+            <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 px-3 py-1.5">
+              {/* Left: Table, Variant, Blinds, Phase & League */}
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0 text-xs shrink-0">
+                <span className="font-display font-semibold text-white truncate max-w-[130px] xl:max-w-[175px]">
+                  {tableName}
+                </span>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <GameTooltip
+                  title={`Modalidad: ${VARIANT_LABELS[variant]}`}
+                  content={VARIANT_TOOLTIPS[variant]}
+                  side="bottom"
+                  align="left"
+                >
+                  <span className="text-[#E2BD6C] font-medium cursor-help whitespace-nowrap">
+                    {VARIANT_LABELS[variant]}
+                  </span>
+                </GameTooltip>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="text-slate-300 font-mono tabular-nums whitespace-nowrap">
+                  {smallBlind}/{bigBlind} pts
+                  {gameState.ante > 0 ? ` (A ${gameState.ante})` : ''}
+                </span>
+                <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+                <span className="text-slate-400 hidden sm:inline whitespace-nowrap">{phaseLabel}</span>
+
+                <GameTooltip
+                  title="Liga Asociada"
+                  content="Las manos ganadas en esta mesa suman puntos directamente en la clasificación de esta liga."
+                  side="bottom"
+                  align="left"
+                >
+                  <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#121620] border border-[#E2BD6C]/25 text-[10px] font-medium text-slate-200 truncate max-w-[150px] cursor-help">
+                    <Award className="w-3 h-3 text-[#E2BD6C] shrink-0" />
+                    <span className="truncate">{activeTable.leagueName ?? 'Mesa Libre'}</span>
+                  </span>
+                </GameTooltip>
+              </div>
+
+              {/* Center: Reserva (o Amistosos), En Mesa (+ Rebuy), Bote */}
+              <div className="order-3 xl:order-2 w-full xl:w-auto flex-1 flex flex-wrap sm:flex-nowrap items-center justify-center gap-1.5 min-w-0">
+                <GameTooltip
+                  title={isFriendlyTable ? 'Puntos Amistosos (Separados)' : 'Reserva Total de Puntos'}
+                  content={
+                    isFriendlyTable
+                      ? 'Esta partida amistosa usa puntos gratuitos independientes (20,000 pts) que se restablecen al salir sin tocar tu reserva real.'
+                      : 'Tu saldo global acumulado en el club. Se actualiza en tiempo real al finalizar cada mano o torneo.'
+                  }
+                  side="bottom"
+                >
+                  <div
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#12151E]/95 border cursor-help shrink-0 ${
+                      isFriendlyTable ? 'border-emerald-400/40' : 'border-[#E2BD6C]/25'
+                    }`}
+                  >
+                    <span className="text-[9px] uppercase tracking-wider text-slate-400">
+                      {isFriendlyTable ? 'Amistosos' : 'Reserva'}
+                    </span>
+                    <motion.span
+                      key={
+                        isFriendlyTable
+                          ? (currentUser?.friendlyPoints ?? DEFAULT_FRIENDLY_POINTS)
+                          : (currentUser?.pointsBalance ?? 0)
+                      }
+                      initial={{ scale: 0.95 }}
+                      animate={{ scale: 1 }}
+                      className={`font-mono text-xs font-bold tabular-nums ${
+                        isFriendlyTable ? 'text-emerald-300' : 'text-[#E2BD6C]'
+                      }`}
+                    >
+                      {(isFriendlyTable
+                        ? (currentUser?.friendlyPoints ?? DEFAULT_FRIENDLY_POINTS)
+                        : (currentUser?.pointsBalance ?? 0)
+                      ).toLocaleString('es-ES')}{' '}
+                      pts
+                    </motion.span>
+                  </div>
+                </GameTooltip>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <GameTooltip
+                    title="Fichas en Mesa"
+                    content="Puntos disponibles en tu asiento actual para apostar durante esta sesión."
+                    side="bottom"
+                  >
+                    <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#12151E]/95 border border-emerald-500/25 cursor-help">
+                      <span className="text-[9px] uppercase tracking-wider text-slate-400">En Mesa</span>
+                      <span className="font-mono text-xs font-bold text-emerald-400 tabular-nums">
+                        {(humanSeat?.points ?? 0).toLocaleString('es-ES')} pts
+                      </span>
+                    </div>
+                  </GameTooltip>
+
+                  {needsRebuy && (
+                    <GameTooltip
+                      title="Recarga Rápida"
+                      content={
+                        isFriendlyTable
+                          ? 'Repone tus fichas amistosas hasta 20,000 pts sin afectar tus puntos reales.'
+                          : 'Repone tus fichas en mesa hasta el máximo permitido usando tu reserva.'
+                      }
+                      side="bottom"
+                    >
+                      <button
+                        type="button"
+                        onClick={rebuyTableStack}
+                        className="px-2 py-1 rounded-lg bg-[#E2BD6C]/20 hover:bg-[#E2BD6C]/30 border border-[#E2BD6C]/45 text-[10px] font-semibold text-[#F3D68A] flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Recargar</span>
+                      </button>
+                    </GameTooltip>
+                  )}
+                </div>
+
+                <GameTooltip
+                  title="Bote Actual"
+                  content="Total de puntos apostados en la mano actual que se repartirán en el showdown."
+                  side="bottom"
+                >
+                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#12151E]/95 border border-amber-400/25 cursor-help shrink-0">
+                    <span className="text-[9px] uppercase tracking-wider text-slate-400">Bote</span>
+                    <span className="font-mono text-xs font-bold text-amber-300 tabular-nums">
+                      {pot.toLocaleString('es-ES')} pts
+                    </span>
+                  </div>
+                </GameTooltip>
+
+                {isFriendlyTable && (
+                  <GameTooltip
+                    title="Salir de Partida Amistosa"
+                    content="Abandona la mesa amistosa actual, vuelve al Lobby y restablece automáticamente tus 20,000 puntos amistosos."
+                    side="bottom"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => leaveFriendlyMatch(activeTable.id)}
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] sm:text-[11px] font-bold flex items-center gap-1 cursor-pointer shadow-sm shadow-rose-950/40 shrink-0"
+                    >
+                      <LogOut className="w-3 h-3" />
+                      <span>Salir de Partida</span>
+                    </button>
+                  </GameTooltip>
+                )}
+              </div>
+
+              {/* Right: Turn Clock, Invite Share & 3D Camera Angles */}
+              <div className="order-2 xl:order-3 flex items-center gap-1.5 shrink-0 relative">
+                {phase !== 'waiting' && phase !== 'showdown' && activeSeatIndex !== null && (
+                  <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#141720] border border-[#E2BD6C]/35">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        turnSecondsLeft <= 5 ? 'bg-rose-500 animate-ping' : 'bg-emerald-400'
+                      }`}
+                    />
+                    <span className="font-mono text-xs font-bold text-white tabular-nums">
+                      00:{String(Math.max(0, turnSecondsLeft)).padStart(2, '0')}
+                    </span>
+                  </div>
+                )}
+
+                {(() => {
+                  const tableStream = liveStreams.find(
+                    (s) =>
+                      s.isLive &&
+                      ((s.targetType === 'table' && s.targetId === activeTable.id) ||
+                        (activeTable.id.startsWith('tour-table-') &&
+                          s.targetType === 'tournament' &&
+                          `tour-table-${s.targetId}` === activeTable.id))
+                  );
+                  if (!tableStream && !canStream) return null;
+                  return (
+                    <GameTooltip
+                      title={tableStream ? 'Transmisión en Vivo Activa' : 'Transmitir Partida / Torneo'}
+                      content="Inicia o gestiona el streaming en tiempo real con protección anti-ghosting para tus cartas propias."
+                      side="bottom"
+                      align="right"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          tableStream
+                            ? watchLiveStream(tableStream.id)
+                            : openLiveStreamHub('my_games', {
+                                targetType: activeTable.id.startsWith('tour-table-')
+                                  ? 'tournament'
+                                  : 'table',
+                                targetId: activeTable.id.startsWith('tour-table-')
+                                  ? activeTable.id.replace('tour-table-', '')
+                                  : activeTable.id,
+                              })
+                        }
+                        className={`px-2 py-1 rounded-lg border text-[10px] sm:text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                          tableStream
+                            ? 'bg-rose-600 hover:bg-rose-500 border-rose-400 text-white shadow-sm shadow-rose-950/50'
+                            : 'bg-[#141720] hover:bg-[#1E2332] border-rose-500/40 text-rose-300'
+                        }`}
+                      >
+                        <Radio className={`w-3 h-3 shrink-0 ${tableStream ? 'animate-pulse' : ''}`} />
+                        <span className="hidden sm:inline">
+                          {tableStream ? 'En Vivo' : 'Transmitir'}
+                        </span>
+                      </button>
+                    </GameTooltip>
+                  );
+                })()}
+
+                <GameTooltip
+                  title="Invitar Amigos Directamente"
+                  content="Abre tu lista de amigos y mensajes privados para invitarlos con un clic a esta mesa."
+                  side="bottom"
+                  align="right"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openFriendsModal('friends')}
+                    className="px-2 py-1 rounded-lg bg-[#141720] hover:bg-[#1E2332] border border-emerald-500/35 text-[10px] sm:text-[11px] font-semibold text-emerald-300 flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Users className="w-3 h-3 shrink-0" />
+                    <span className="hidden lg:inline">Amigos</span>
+                  </button>
+                </GameTooltip>
+
+                <GameTooltip
+                  title="Invitar Jugadores Reales"
+                  content={`Comparte el código ${activeTable.inviteCode ?? activeTable.id} o el enlace directo para que otros jugadores se sienten contigo en esta mesa.`}
+                  side="bottom"
+                  align="right"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyRoomInvite(activeTable.inviteCode || activeTable.id, activeTable.name)
+                    }
+                    className="px-2 py-1 rounded-lg bg-[#141720] hover:bg-[#1E2332] border border-[#E2BD6C]/35 text-[10px] sm:text-[11px] font-semibold text-[#F3D68A] flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Share2 className="w-3 h-3 shrink-0" />
+                    <span className="hidden sm:inline">
+                      {activeTable.inviteCode ?? 'Invitar'}
+                    </span>
+                  </button>
+                </GameTooltip>
+
+                <div className="flex items-center gap-0.5 sm:gap-1 p-0.5 rounded-lg bg-[#141720] border border-white/10">
+                  <Camera className="w-3.5 h-3.5 text-slate-400 ml-1 sm:ml-1.5 mr-0.5 hidden sm:block" />
+                  {(['overhead', 'first_person', 'orbital'] as CameraPreset[]).map((preset) => (
+                    <GameTooltip
+                      key={preset}
+                      title={CAMERA_PRESETS[preset].label}
+                      content={CAMERA_PRESETS[preset].tip}
+                      side="bottom"
+                      align="right"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setCameraPreset(preset)}
+                        className={`px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                          cameraPreset === preset
+                            ? 'bg-rose-600 text-white shadow-[0_0_12px_rgba(225,29,72,0.45)]'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {CAMERA_PRESETS[preset].shortLabel}
+                      </button>
+                    </GameTooltip>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Row 2: Dictamen Árbitro 3D, Blind Level, + Jugador, En Vivo & Últimas 5 Manos */}
+            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-1 bg-[#07090E]/96 border-t border-white/8 text-[11px]">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <GameTooltip
+                  title="Dictamen del Árbitro 3D"
+                  content="Supervisa las reglas de la modalidad, valida subidas y calcula botes principales y secundarios."
+                  side="bottom"
+                  align="left"
+                  className="min-w-0 flex-1"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0 cursor-help">
+                    <Scale className="w-3.5 h-3.5 text-[#E2BD6C] shrink-0" />
+                    <span className="text-[#F3D68A] font-semibold shrink-0 hidden md:inline">
+                      Árbitro 3D:
+                    </span>
+                    <span className="text-slate-300 truncate">{refereeRuling}</span>
+                  </div>
+                </GameTooltip>
+
+                {isTourMode && (
+                  <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded bg-emerald-500/12 border border-emerald-400/25 text-[10px] font-mono text-emerald-300 shrink-0 tabular-nums">
+                    Nivel {gameState.blindLevel} ({gameState.handsInCurrentLevel}/{gameState.handsPerLevel}) · Vivos {aliveCount}/{seats.length}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-mono text-emerald-300">
+                  <Users className="w-3 h-3 shrink-0" />
+                  <span>{realPlayersCount} reales</span>
+                </span>
+
+                <GameTooltip
+                  title={seats.length >= 9 ? 'Mesa Completa (9/9)' : 'Añadir Jugador de Práctica'}
+                  content={
+                    seats.length >= 9
+                      ? 'La mesa alcanzó el límite de 9 jugadores simultáneos.'
+                      : `Sienta un jugador adicional en la mesa (${seats.length}/9 asientos ocupados).`
+                  }
+                  side="bottom"
+                  align="right"
+                >
+                  <button
+                    type="button"
+                    disabled={seats.length >= 9}
+                    onClick={addPlayerToTable}
+                    className="px-2.5 py-0.5 rounded-md border border-[#E2BD6C]/35 bg-[#141722] hover:bg-[#1E2332] disabled:opacity-45 disabled:cursor-not-allowed text-[11px] font-semibold text-[#F3D68A] flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <UserPlus className="w-3 h-3 shrink-0" />
+                    <span>+ Jugador</span>
+                    <span className="font-mono text-[10px] text-slate-300">({seats.length}/9)</span>
+                  </button>
+                </GameTooltip>
+                <GameTooltip
+                  title="Registro En Vivo"
+                  content="Despliega el historial en tiempo real de todas las acciones de la mano actual."
+                  side="bottom"
+                  align="right"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setTopDrawerTab((cur) => (cur === 'feed' ? null : 'feed'))}
+                    className={`px-2.5 py-0.5 rounded-md border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      topDrawerTab === 'feed'
+                        ? 'bg-rose-600 border-rose-400 text-white'
+                        : 'bg-[#121620] hover:bg-[#1A202E] border-white/12 text-slate-200'
+                    }`}
+                  >
+                    <TrendingUp className="w-3 h-3 text-rose-400" />
+                    <span>En Vivo</span>
+                    <span className="font-mono text-[10px] opacity-75">({gameState.actionFeed.length})</span>
+                  </button>
+                </GameTooltip>
+
+                <GameTooltip
+                  title="Últimas 5 Manos"
+                  content="Resumen de tus últimas 5 manos jugadas con resultado (Ganador/Perdedor) y total del bote."
+                  side="bottom"
+                  align="right"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setTopDrawerTab((cur) => (cur === 'last5' ? null : 'last5'))}
+                    className={`px-2.5 py-0.5 rounded-md border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      topDrawerTab === 'last5'
+                        ? 'bg-[#E2BD6C] border-[#F3D68A] text-slate-950'
+                        : 'bg-[#121620] hover:bg-[#1A202E] border-white/12 text-slate-200'
+                    }`}
+                  >
+                    <History className="w-3 h-3 text-[#E2BD6C]" />
+                    <span>Últimas 5 Manos</span>
+                  </button>
+                </GameTooltip>
+              </div>
+            </div>
+          </>
+        )}
 
         {/* AAA Turn Energy Bar integrated on bottom border of Top Menu */}
         <div className="absolute bottom-0 inset-x-0 h-[2px] bg-white/5 overflow-hidden pointer-events-none">
@@ -2679,7 +3013,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.98 }}
               transition={{ duration: 0.16 }}
-              className="absolute top-full right-3 mt-1.5 z-50 w-[calc(100%-24px)] sm:w-[390px] max-h-[320px] rounded-2xl bg-[#0A0D14]/98 backdrop-blur-md border border-[#E2BD6C]/40 shadow-[0_20px_48px_rgba(0,0,0,0.82)] p-3 flex flex-col gap-2.5"
+              className="absolute top-full right-3 mt-1.5 z-50 w-[min(24rem,calc(100%-24px))] max-h-[260px] sm:max-h-[320px] rounded-2xl bg-[#0A0D14]/98 backdrop-blur-md border border-[#E2BD6C]/40 shadow-[0_20px_48px_rgba(0,0,0,0.82)] p-3 flex flex-col gap-2"
             >
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
                 <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#07090D] border border-white/10">
@@ -2719,8 +3053,14 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                 </button>
               </div>
 
+              {isCompactLandscape && (
+                <div className="px-2 py-1 rounded-lg bg-[#141720] border border-[#E2BD6C]/25 text-[10px] text-[#F3D68A] truncate">
+                  Árbitro 3D: {refereeRuling}
+                </div>
+              )}
+
               {topDrawerTab === 'feed' ? (
-                <div className="space-y-1.5 overflow-y-auto pr-1 max-h-[240px]">
+                <div className="space-y-1.5 overflow-y-auto pr-1 max-h-[180px] sm:max-h-[240px]">
                   {gameState.actionFeed.map((item) => (
                     <div
                       key={item.id}
@@ -2738,7 +3078,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                   ))}
                 </div>
               ) : (
-                <div className="overflow-y-auto pr-1 max-h-[240px]">
+                <div className="overflow-y-auto pr-1 max-h-[180px] sm:max-h-[240px]">
                   <RecentHandsSummary hands={currentUser?.stats.recentHands ?? []} compact />
                 </div>
               )}
@@ -2791,7 +3131,11 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
       )}
 
       {/* Unified Center Column: Pot, Community Cards, Insurance, Winner & Deal Action (Zero Overlap) */}
-      <div className="pointer-events-none absolute inset-x-0 top-[68px] sm:top-[72px] z-20 flex flex-col items-center gap-1.5 px-4">
+      <div
+        className={`pointer-events-none absolute inset-x-0 ${
+          isCompactLandscape ? 'top-[48px] gap-1 px-2' : 'top-[68px] sm:top-[72px] gap-1.5 px-4'
+        } z-20 flex flex-col items-center`}
+      >
         <GameTooltip
           title="Bote Total y Botes Secundarios"
           content="Muestra los puntos acumulados. Si alguien queda All-In con menos puntos, el sistema separa botes secundarios."
@@ -2803,11 +3147,19 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
             initial={{ scale: 0.96 }}
             animate={{ scale: 1 }}
             transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-            className="px-3 py-1 rounded-xl bg-[#0A0C10]/96 border border-[#E2BD6C]/45 shadow-[0_10px_24px_rgba(0,0,0,0.65)] flex flex-wrap items-center justify-center gap-2 cursor-help"
+            className={`${
+              isCompactLandscape ? 'px-2.5 py-0.5 rounded-lg gap-1.5' : 'px-3 py-1 rounded-xl gap-2'
+            } bg-[#0A0C10]/96 border border-[#E2BD6C]/45 shadow-[0_10px_24px_rgba(0,0,0,0.65)] flex flex-wrap items-center justify-center cursor-help`}
           >
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-medium text-slate-400">Bote Total</span>
-              <span className="font-mono text-sm sm:text-base font-bold text-[#E2BD6C] tabular-nums">
+            <div className="flex items-center gap-1.5">
+              <span className={isCompactLandscape ? 'text-[10px] text-slate-400' : 'text-[11px] font-medium text-slate-400'}>
+                Bote Total
+              </span>
+              <span
+                className={`font-mono font-bold text-[#E2BD6C] tabular-nums ${
+                  isCompactLandscape ? 'text-xs' : 'text-sm sm:text-base'
+                }`}
+              >
                 {pot.toLocaleString('es-ES')} pts
               </span>
             </div>
@@ -2826,7 +3178,9 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
         {/* Community Cards with 3D Flip & Parabolic Deal */}
         {communityCards.length > 0 && (
           <div
-            className="flex items-center justify-center gap-1.5 min-h-[54px] sm:min-h-[68px]"
+            className={`flex items-center justify-center ${
+              isCompactLandscape ? 'gap-1 min-h-[42px]' : 'gap-1.5 min-h-[54px] sm:min-h-[68px]'
+            }`}
             style={{ perspective: '900px' }}
           >
             <AnimatePresence mode="popLayout">
@@ -2861,7 +3215,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                     delay: idx < 3 ? idx * 0.14 : 0.04,
                   }}
                 >
-                  <PlayingCard card={card} size="md" interactiveTilt />
+                  <PlayingCard card={card} size={isCompactLandscape ? 'xs' : 'md'} interactiveTilt />
                 </motion.div>
               ))}
             </AnimatePresence>
@@ -3003,7 +3357,9 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                         transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
                         whileHover={{ scale: 1.05, y: -2 }}
                         whileTap={{ scale: 0.95 }}
-                        className="relative overflow-hidden px-6 py-2 rounded-xl bg-gradient-to-r from-rose-600 via-rose-500 to-rose-600 hover:from-rose-500 hover:to-rose-400 text-white text-xs sm:text-sm font-bold border border-[#F3D68A]/45 shadow-[0_10px_28px_rgba(225,29,72,0.52)] flex items-center justify-center cursor-pointer"
+                        className={`relative overflow-hidden ${
+                          isCompactLandscape ? 'px-4 py-1 text-[11px] rounded-lg' : 'px-6 py-2 text-xs sm:text-sm rounded-xl'
+                        } bg-gradient-to-r from-rose-600 via-rose-500 to-rose-600 hover:from-rose-500 hover:to-rose-400 text-white font-bold border border-[#F3D68A]/45 shadow-[0_10px_28px_rgba(225,29,72,0.52)] flex items-center justify-center cursor-pointer`}
                       >
                         <span>{centerDealLabel}</span>
                       </motion.button>
@@ -3020,7 +3376,9 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                           whileHover={{ scale: 1.04 }}
                           whileTap={{ scale: 0.96 }}
                           onClick={triggerRabbitHunt}
-                          className="relative px-3 py-2 rounded-xl bg-[#141720]/96 hover:bg-[#1E2332] border border-[#E2BD6C]/50 text-[#F3D68A] text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-xl"
+                          className={`relative ${
+                            isCompactLandscape ? 'px-2.5 py-1 text-[10px] rounded-lg' : 'px-3 py-2 text-xs rounded-xl'
+                          } bg-[#141720]/96 hover:bg-[#1E2332] border border-[#E2BD6C]/50 text-[#F3D68A] font-semibold flex items-center gap-1.5 cursor-pointer shadow-xl`}
                         >
                           <Rabbit className="w-3.5 h-3.5 text-[#E2BD6C]" />
                           <span>Rabbit Hunt</span>
@@ -3036,7 +3394,11 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
       </div>
 
       {/* Bottom Left: Chat/Voz ONLY */}
-      <div className="absolute bottom-[208px] sm:bottom-3 left-2 sm:left-3 z-20 flex items-center">
+      <div
+        className={`absolute ${
+          isCompactLandscape ? 'bottom-1.5 left-1.5' : 'bottom-[208px] sm:bottom-3 left-2 sm:left-3'
+        } z-20 flex items-center`}
+      >
         <GameTooltip
           title="Voz y Chat de Mesa"
           content="Envía reacciones rápidas o activa el modo voz con filtro antitoxicidad automático."
@@ -3045,79 +3407,89 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
           <button
             type="button"
             onClick={() => setShowChatDrawer((v) => !v)}
-            className={`px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-lg ${
+            className={`${
+              isCompactLandscape ? 'p-2 rounded-lg' : 'px-2.5 sm:px-3 py-2 rounded-xl'
+            } border text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-lg ${
               showChatDrawer
                 ? 'bg-rose-600 border-rose-400 text-white'
                 : 'bg-[#0A0C10]/95 border-white/15 text-slate-200 hover:border-white/30'
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Chat/Voz</span>
+            {!isCompactLandscape && <span className="hidden sm:inline">Chat/Voz</span>}
           </button>
         </GameTooltip>
       </div>
 
       {/* Bottom Right of Table Window: Floating Dock with Controls (Mesa, Multi-Table, +, SnapCam) */}
-      <div className="absolute bottom-[208px] sm:bottom-2.5 right-2 sm:right-3 z-20 flex flex-col items-end gap-1.5 transition-all">
+      <div
+        className={`absolute ${
+          isCompactLandscape
+            ? 'bottom-1.5 right-1.5 flex-row items-center gap-1'
+            : 'bottom-[208px] sm:bottom-2.5 right-2 sm:right-3 flex-col items-end gap-1.5'
+        } z-20 flex transition-all`}
+      >
         {/* Multi-Table Mini Switcher + Add Table "+" */}
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-1.5 max-w-[220px] sm:max-w-[300px] overflow-x-auto pb-0.5">
-            {openTableSummaries.map((item) => {
-              const isCurrent = item.table.id === activeTable.id;
-              return (
-                <div
-                  key={item.table.id}
-                  onClick={() => switchOpenTable(item.table.id)}
-                  className={`relative flex items-center gap-1 pl-2 pr-1 py-1 rounded-xl border text-[11px] transition-all cursor-pointer shrink-0 shadow-lg ${
-                    isCurrent
-                      ? 'bg-[#123326]/95 border-[#E2BD6C]/80 text-white shadow-[0_0_14px_rgba(226,189,108,0.25)]'
-                      : 'bg-[#0A0C10]/94 border-white/15 text-slate-300 hover:border-white/30'
-                  }`}
-                >
-                  {item.humanCards.length >= 2 ? (
-                    <span className="font-mono font-bold text-[10px] flex items-center gap-0.5">
-                      {item.humanCards.slice(0, 2).map((c) => (
-                        <span
-                          key={c.id}
-                          className={`px-1 rounded bg-white text-[10px] leading-tight ${
-                            isRedSuit(c.suit) ? 'text-rose-600' : 'text-slate-900'
-                          }`}
-                        >
-                          {formatRank(c.rank)}
-                          {suitSymbol(c.suit)}
-                        </span>
-                      ))}
-                    </span>
-                  ) : (
-                    <span className="text-[11px] font-medium truncate max-w-[68px]">
-                      {item.table.name.split(' ')[0]}
-                    </span>
-                  )}
+        <div className="flex items-center gap-1">
+          {!isCompactLandscape && (
+            <div className="flex items-center gap-1.5 max-w-[220px] sm:max-w-[300px] overflow-x-auto pb-0.5">
+              {openTableSummaries.map((item) => {
+                const isCurrent = item.table.id === activeTable.id;
+                return (
+                  <div
+                    key={item.table.id}
+                    onClick={() => switchOpenTable(item.table.id)}
+                    className={`relative flex items-center gap-1 pl-2 pr-1 py-1 rounded-xl border text-[11px] transition-all cursor-pointer shrink-0 shadow-lg ${
+                      isCurrent
+                        ? 'bg-[#123326]/95 border-[#E2BD6C]/80 text-white shadow-[0_0_14px_rgba(226,189,108,0.25)]'
+                        : 'bg-[#0A0C10]/94 border-white/15 text-slate-300 hover:border-white/30'
+                    }`}
+                  >
+                    {item.humanCards.length >= 2 ? (
+                      <span className="font-mono font-bold text-[10px] flex items-center gap-0.5">
+                        {item.humanCards.slice(0, 2).map((c) => (
+                          <span
+                            key={c.id}
+                            className={`px-1 rounded bg-white text-[10px] leading-tight ${
+                              isRedSuit(c.suit) ? 'text-rose-600' : 'text-slate-900'
+                            }`}
+                          >
+                            {formatRank(c.rank)}
+                            {suitSymbol(c.suit)}
+                          </span>
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-medium truncate max-w-[68px]">
+                        {item.table.name.split(' ')[0]}
+                      </span>
+                    )}
 
-                  {item.isHumanTurn && !isCurrent && (
-                    <span
-                      title="Es tu turno en esta mesa"
-                      className="w-2 h-2 rounded-full bg-rose-500 animate-pulse"
-                    />
-                  )}
+                    {item.isHumanTurn && !isCurrent && (
+                      <span
+                        title="Es tu turno en esta mesa"
+                        className="w-2 h-2 rounded-full bg-rose-500 animate-pulse"
+                      />
+                    )}
 
-                  {openTableSummaries.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        closeOpenTable(item.table.id);
-                      }}
-                      aria-label="Cerrar mesa"
-                      className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    {openTableSummaries.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeOpenTable(item.table.id);
+                        }}
+                        aria-label="Cerrar mesa"
+                        className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           <GameTooltip
             title="Abrir Otra Mesa (Multi-Mesa)"
@@ -3129,15 +3501,17 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
               type="button"
               onClick={addQuickMultiTable}
               aria-label="Abrir mesa adicional"
-              className="w-8 h-8 rounded-xl bg-[#0A0C10]/95 hover:bg-[#191D29] border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer shrink-0 shadow-lg"
+              className={`${
+                isCompactLandscape ? 'w-7 h-7 rounded-lg' : 'w-8 h-8 rounded-xl'
+              } bg-[#0A0C10]/95 hover:bg-[#191D29] border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer shrink-0 shadow-lg`}
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
             </button>
           </GameTooltip>
         </div>
 
         {/* Floating Action Icons Row (Mesa & SnapCam) */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <GameTooltip
             title="Personalizar Mesa y Motor"
             content="Cambia entre 5 tapetes 3D, iluminación Neón RGB, velocidad, atajos de teclado y vibración háptica."
@@ -3148,9 +3522,11 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
               type="button"
               onClick={() => setShowCustomModal(true)}
               aria-label="Configurar Mesa"
-              className="w-9 h-9 rounded-xl bg-[#0A0C10]/95 hover:bg-[#181C28] border border-white/15 text-[#E2BD6C] flex items-center justify-center cursor-pointer shadow-lg transition-transform hover:-translate-y-0.5"
+              className={`${
+                isCompactLandscape ? 'w-7 h-7 rounded-lg' : 'w-9 h-9 rounded-xl'
+              } bg-[#0A0C10]/95 hover:bg-[#181C28] border border-white/15 text-[#E2BD6C] flex items-center justify-center cursor-pointer shadow-lg transition-transform hover:-translate-y-0.5`}
             >
-              <Sliders className="w-4 h-4" />
+              <Sliders className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
             </button>
           </GameTooltip>
 
@@ -3164,9 +3540,11 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
               type="button"
               onClick={handleSnapCam}
               aria-label="Capturar SnapCam"
-              className="w-9 h-9 rounded-xl bg-[#0A0C10]/95 hover:bg-[#181C28] border border-white/15 text-[#E2BD6C] flex items-center justify-center cursor-pointer shadow-lg transition-transform hover:-translate-y-0.5"
+              className={`${
+                isCompactLandscape ? 'w-7 h-7 rounded-lg' : 'w-9 h-9 rounded-xl'
+              } bg-[#0A0C10]/95 hover:bg-[#181C28] border border-white/15 text-[#E2BD6C] flex items-center justify-center cursor-pointer shadow-lg transition-transform hover:-translate-y-0.5`}
             >
-              <Aperture className="w-4 h-4" />
+              <Aperture className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
             </button>
           </GameTooltip>
         </div>
@@ -3179,7 +3557,9 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
-            className="absolute bottom-[252px] sm:bottom-14 left-2 sm:left-3 z-30 w-72 max-w-[calc(100%-16px)] rounded-xl bg-[#0B0D13]/98 border border-white/15 p-3 shadow-2xl space-y-2.5"
+            className={`absolute ${
+              isCompactLandscape ? 'bottom-11 left-1.5' : 'bottom-[252px] sm:bottom-14 left-2 sm:left-3'
+            } z-30 w-72 max-w-[calc(100%-16px)] rounded-xl bg-[#0B0D13]/98 border border-white/15 p-3 shadow-2xl space-y-2.5`}
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-white">Chat y Voz en Mesa</span>
@@ -3266,19 +3646,24 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
         const showCardsFaceUp = seat.isHuman || (phase === 'showdown' && !seat.folded);
         const totalLen = Math.max(1, seats.length);
         const visualIdx = (seat.seatIndex - localHumanSeatIndex + totalLen) % totalLen;
-        const posStyle = getSeatOverlayPosition(visualIdx, seats.length);
-        const humanCardSize = seat.cards.length >= 3 ? 'sm' : 'md';
+        const posStyle = getSeatOverlayPosition(visualIdx, seats.length, isCompactLandscape);
+        const humanCardSize = isCompactLandscape ? 'xs' : seat.cards.length >= 3 ? 'sm' : 'md';
         const showHudPopover = inspectedHudSeatId === seat.id;
 
         if (seat.isHuman) {
           return (
             <div
               key={seat.id}
-              className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 flex flex-col sm:flex-row items-center sm:items-end justify-center gap-1.5 sm:gap-2 w-[calc(100%-16px)] sm:w-auto max-w-[390px] sm:max-w-[calc(100%-210px)]"
+              className={`absolute ${
+                isCompactLandscape
+                  ? 'bottom-1 left-1/2 -translate-x-1/2 flex-row items-end gap-1.5 w-auto max-w-[calc(100%-116px)]'
+                  : 'bottom-2 left-1/2 -translate-x-1/2 flex-col sm:flex-row items-center sm:items-end gap-1.5 sm:gap-2 w-[calc(100%-16px)] sm:w-auto max-w-[390px] sm:max-w-[calc(100%-210px)]'
+              } z-20 flex justify-center`}
             >
               {/* Human Seat Cards + Player Card */}
-              <div className="flex flex-col items-center gap-1 shrink-0">
-                {!seat.folded &&
+              <div className="flex flex-col items-center gap-0.5 shrink-0">
+                {!isCompactLandscape &&
+                  !seat.folded &&
                   phase !== 'waiting' &&
                   humanHandEval &&
                   humanHandEval.category >= 4 && (
@@ -3294,7 +3679,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                   )}
 
                 {seat.cards.length > 0 && (
-                  <div className="flex items-center gap-1.5">
+                  <div className={`flex items-center ${isCompactLandscape ? 'gap-1' : 'gap-1.5'}`}>
                     <AnimatePresence mode="popLayout">
                       {seat.cards.map((c, cIdx) => (
                         <motion.div
@@ -3361,7 +3746,11 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                     type="button"
                     onClick={() => setInspectedHudSeatId((cur) => (cur === seat.id ? null : seat.id))}
                     title="Clic para abrir Smart HUD (VPIP, PFR, 3-Bet, AF)"
-                    className={`text-left min-w-[132px] sm:min-w-[146px] max-w-[172px] rounded-xl px-2.5 py-1.5 border transition-colors cursor-pointer ${
+                    className={`text-left ${
+                      isCompactLandscape
+                        ? 'min-w-[102px] max-w-[122px] rounded-lg px-2 py-1'
+                        : 'min-w-[132px] sm:min-w-[146px] max-w-[172px] rounded-xl px-2.5 py-1.5'
+                    } border transition-colors cursor-pointer ${
                       seat.isEliminated
                         ? 'bg-[#0C0E13]/85 border-white/8 opacity-40'
                         : isWinner
@@ -3371,13 +3760,13 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                             : 'bg-[#0F1117]/94 border-white/14 hover:border-white/30'
                     } ${seat.folded && !seat.isEliminated ? 'opacity-55' : ''}`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="relative w-6 h-6 shrink-0 flex items-center justify-center">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className={`relative ${isCompactLandscape ? 'w-5 h-5' : 'w-6 h-6'} shrink-0 flex items-center justify-center`}>
                           {isTurn && !seat.isEliminated && (
                             <svg
                               viewBox="0 0 28 28"
-                              className="absolute inset-0 w-6 h-6 -rotate-90"
+                              className={`absolute inset-0 ${isCompactLandscape ? 'w-5 h-5' : 'w-6 h-6'} -rotate-90`}
                               aria-hidden="true"
                             >
                               <circle
@@ -3404,32 +3793,34 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                             </svg>
                           )}
                           <div
-                            className="w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold text-white"
+                            className={`${isCompactLandscape ? 'w-4 h-4 text-[8px]' : 'w-5 h-5 text-[9px]'} rounded-full flex items-center justify-center font-bold text-white`}
                             style={{ backgroundColor: seat.avatarColor }}
                           >
                             {seat.initials}
                           </div>
                         </div>
-                        <span className="text-xs font-semibold text-white truncate">{seat.name}</span>
+                        <span className={`${isCompactLandscape ? 'text-[10px]' : 'text-xs'} font-semibold text-white truncate`}>
+                          {seat.name}
+                        </span>
                       </div>
 
                       {isDealer && !seat.isEliminated && (
-                        <span className="w-4 h-4 rounded-full bg-[#E2BD6C] text-slate-950 text-[9px] font-bold flex items-center justify-center shrink-0">
+                        <span className="w-3.5 h-3.5 rounded-full bg-[#E2BD6C] text-slate-950 text-[8px] font-bold flex items-center justify-center shrink-0">
                           D
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
+                    <div className={`mt-0.5 flex items-center justify-between gap-1 ${isCompactLandscape ? 'text-[10px]' : 'text-[11px]'}`}>
                       <span className="font-mono font-semibold text-slate-200 tabular-nums">
-                        {seat.isEliminated ? 'ELIMINADO' : `${seat.points.toLocaleString('es-ES')} pts`}
+                        {seat.isEliminated ? 'ELIM.' : `${seat.points.toLocaleString('es-ES')} pts`}
                       </span>
                       {seat.currentBet > 0 && !seat.isEliminated && (
                         <span className="font-mono text-[#E2BD6C] tabular-nums">+{seat.currentBet}</span>
                       )}
                     </div>
 
-                    {seat.hud && !seat.isEliminated && (
+                    {!isCompactLandscape && seat.hud && !seat.isEliminated && (
                       <div className="mt-0.5 flex items-center justify-between text-[9px] font-mono text-slate-400">
                         <span>VP {seat.hud.vpip}</span>
                         <span>PF {seat.hud.pfr}</span>
@@ -3438,7 +3829,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                     )}
 
                     {seat.lastActionLabel && !seat.isEliminated && (
-                      <div className="mt-0.5 text-[10px] font-medium text-emerald-300 truncate">
+                      <div className="mt-0.5 text-[9px] font-medium text-emerald-300 truncate">
                         {seat.lastActionLabel}
                       </div>
                     )}
@@ -3447,7 +3838,10 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
               </div>
 
               {/* Relocated Selector de Fichas y Apuesta directly beside Human Player Window */}
-              <TableBettingConsole raiseTargetRef={raiseTargetRef} />
+              <TableBettingConsole
+                raiseTargetRef={raiseTargetRef}
+                compactLandscape={isCompactLandscape}
+              />
             </div>
           );
         }
@@ -3480,7 +3874,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
           <div
             key={seat.id}
             style={posStyle}
-            className={`absolute z-10 flex items-center gap-1.5 ${
+            className={`absolute z-10 flex items-center ${isCompactLandscape ? 'gap-1' : 'gap-1.5'} ${
               isRightSideSeat
                 ? 'flex-row-reverse'
                 : 'flex-row'
@@ -3489,25 +3883,28 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
             {seat.cards.length > 0 && (
               <div
                 className={`flex items-center shrink-0 ${
-                  seat.cards.length >= 3 ? '-space-x-2.5' : '-space-x-1.5'
+                  seat.cards.length >= 3 ? '-space-x-3' : isCompactLandscape ? '-space-x-2' : '-space-x-1.5'
                 }`}
               >
                 <AnimatePresence mode="popLayout">
                   {seat.cards.map((c, cIdx) => (
                     <motion.div
-                      key={`${handNumber}-${c.id}`}
+                      key={`${handNumber}-${c.id}-${showCardsFaceUp ? 'up' : 'dn'}`}
+                      style={{ transformStyle: 'preserve-3d' }}
                       initial={{
                         opacity: 0,
                         y: -30,
                         x: 0,
                         scale: 0.45,
+                        rotateY: showCardsFaceUp ? 180 : 0,
                         rotate: cIdx === 0 ? -16 : 14,
                       }}
                       animate={{
                         opacity: seat.folded ? 0.45 : 1,
-                        y: isWinner ? -3 : 0,
+                        y: isWinner ? -4 : 0,
                         x: 0,
-                        scale: 1,
+                        scale: isWinner ? 1.06 : 1,
+                        rotateY: 0,
                         rotate: 0,
                       }}
                       exit={{ opacity: 0, scale: 0.7 }}
@@ -3515,7 +3912,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                         type: 'spring',
                         stiffness: 340,
                         damping: 23,
-                        delay: seat.seatIndex * 0.065 + cIdx * 0.09,
+                        delay: seat.seatIndex * 0.055 + cIdx * 0.08,
                       }}
                     >
                       <PlayingCard
@@ -3525,6 +3922,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                         dimmed={seat.folded}
                         highlight={isWinner}
                         interactiveTilt={showCardsFaceUp && !seat.folded}
+                        revealGlint={showCardsFaceUp}
                       />
                     </motion.div>
                   ))}
@@ -3566,7 +3964,11 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                 type="button"
                 onClick={() => setInspectedHudSeatId((cur) => (cur === seat.id ? null : seat.id))}
                 title="Clic para abrir Smart HUD (VPIP, PFR, 3-Bet, AF)"
-                className={`text-left min-w-[120px] sm:min-w-[144px] max-w-[172px] rounded-xl px-2 py-1 border transition-colors cursor-pointer ${
+                className={`text-left ${
+                  isCompactLandscape
+                    ? 'min-w-[94px] max-w-[116px] rounded-lg px-1.5 py-0.5'
+                    : 'min-w-[120px] sm:min-w-[144px] max-w-[172px] rounded-xl px-2 py-1'
+                } border transition-colors cursor-pointer ${
                   seat.isEliminated
                     ? 'bg-[#0C0E13]/85 border-white/8 opacity-40'
                     : isWinner
@@ -3576,13 +3978,13 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                         : 'bg-[#0F1117]/94 border-white/12 hover:border-white/25'
                 } ${seat.folded && !seat.isEliminated ? 'opacity-55' : ''}`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="relative w-6 h-6 shrink-0 flex items-center justify-center">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <div className={`relative ${isCompactLandscape ? 'w-4 h-4' : 'w-6 h-6'} shrink-0 flex items-center justify-center`}>
                       {isTurn && !seat.isEliminated && (
                         <svg
                           viewBox="0 0 28 28"
-                          className="absolute inset-0 w-6 h-6 -rotate-90"
+                          className={`absolute inset-0 ${isCompactLandscape ? 'w-4 h-4' : 'w-6 h-6'} -rotate-90`}
                           aria-hidden="true"
                         >
                           <circle
@@ -3611,13 +4013,15 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                         </svg>
                       )}
                       <div
-                        className="w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold text-white"
+                        className={`${isCompactLandscape ? 'w-3.5 h-3.5 text-[7px]' : 'w-5 h-5 text-[9px]'} rounded-full flex items-center justify-center font-bold text-white`}
                         style={{ backgroundColor: seat.avatarColor }}
                       >
                         {seat.initials}
                       </div>
                     </div>
-                    <span className="text-xs font-semibold text-white truncate">{seat.name}</span>
+                    <span className={`${isCompactLandscape ? 'text-[10px]' : 'text-xs'} font-semibold text-white truncate`}>
+                      {seat.name}
+                    </span>
                     {seat.isRealPlayer && !seat.isHuman && (
                       <span className="px-1 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[8px] font-bold uppercase shrink-0">
                         Real
@@ -3626,15 +4030,15 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                   </div>
 
                   {isDealer && !seat.isEliminated && (
-                    <span className="w-4 h-4 rounded-full bg-[#E2BD6C] text-slate-950 text-[9px] font-bold flex items-center justify-center shrink-0">
+                    <span className="w-3.5 h-3.5 rounded-full bg-[#E2BD6C] text-slate-950 text-[8px] font-bold flex items-center justify-center shrink-0">
                       D
                     </span>
                   )}
                 </div>
 
-                <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
+                <div className={`mt-0.5 flex items-center justify-between gap-1 ${isCompactLandscape ? 'text-[10px]' : 'text-[11px]'}`}>
                   <span className="font-mono font-semibold text-slate-200 tabular-nums">
-                    {seat.isEliminated ? 'ELIMINADO' : `${seat.points.toLocaleString('es-ES')} pts`}
+                    {seat.isEliminated ? 'ELIM.' : `${seat.points.toLocaleString('es-ES')} pts`}
                   </span>
                   {seat.currentBet > 0 && !seat.isEliminated && (
                     <span className="font-mono text-[#E2BD6C] tabular-nums">+{seat.currentBet}</span>
@@ -3642,7 +4046,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                 </div>
 
                 {/* Compact Integrated Smart HUD Line */}
-                {seat.hud && !seat.isEliminated && (
+                {!isCompactLandscape && seat.hud && !seat.isEliminated && (
                   <div className="mt-0.5 flex items-center justify-between text-[9px] font-mono text-slate-400">
                     <span>VP {seat.hud.vpip}</span>
                     <span>PF {seat.hud.pfr}</span>
@@ -3651,7 +4055,7 @@ export const PokerTable3D: React.FC<PokerTable3DProps> = ({
                 )}
 
                 {seat.lastActionLabel && !seat.isEliminated && (
-                  <div className="mt-0.5 text-[10px] font-medium text-emerald-300 truncate">
+                  <div className="mt-0.5 text-[9px] font-medium text-emerald-300 truncate">
                     {seat.lastActionLabel}
                   </div>
                 )}

@@ -47,8 +47,8 @@ export const SpinGoWheelModal: React.FC<SpinGoWheelModalProps> = ({
   const totalPrize = entryPoints * 3 * targetMultiplier;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
-      <div className="relative w-full max-w-sm rounded-2xl luxury-card border border-[#E2BD6C]/50 p-6 shadow-2xl flex flex-col items-center gap-5 text-center">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2.5 sm:p-4">
+      <div className="relative w-full max-w-sm rounded-2xl luxury-card border border-[#E2BD6C]/50 p-4 sm:p-6 shadow-2xl max-h-[92%] overflow-y-auto flex flex-col items-center gap-3.5 sm:gap-5 text-center">
         {onClose && (
           <button
             type="button"

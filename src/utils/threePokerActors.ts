@@ -702,3 +702,187 @@ export function createPlayerAvatarPool(): PlayerAvatarPool {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// 3. Pooled Zero-Allocation 3D Chip Slide System (Seat -> Pot & Pot -> Winner)
+// ---------------------------------------------------------------------------
+export interface ChipSlidePool3D {
+  group: THREE.Group;
+  launchSlide: (
+    startX: number,
+    startZ: number,
+    endX: number,
+    endZ: number,
+    count?: number,
+    isGoldAward?: boolean
+  ) => void;
+  update: (dt: number) => void;
+  dispose: () => void;
+}
+
+interface ChipSlideSlot {
+  mesh: THREE.Group;
+  active: boolean;
+  elapsed: number;
+  delay: number;
+  duration: number;
+  startX: number;
+  startZ: number;
+  endX: number;
+  endZ: number;
+  arcHeight: number;
+  spinSpeed: number;
+  isGold: boolean;
+}
+
+export function createChipSlidePool3D(poolSize = 28): ChipSlidePool3D {
+  const group = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+
+  const bodyGeo = new THREE.CylinderGeometry(0.145, 0.145, 0.042, 20);
+  const rimGeo = new THREE.TorusGeometry(0.115, 0.015, 6, 20);
+  const coreGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.044, 16);
+  geos.push(bodyGeo, rimGeo, coreGeo);
+
+  const palettes: [number, number][] = [
+    [0xe11d48, 0xf8fafc],
+    [0x18181b, 0xe2bd6c],
+    [0x059669, 0xd1fae5],
+    [0x2563eb, 0xdbeafe],
+  ];
+  const goldPalette: [number, number] = [0xe2bd6c, 0xfffbeb];
+
+  const paletteMats = palettes.map(([mainHex, accentHex]) => {
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: mainHex,
+      roughness: 0.35,
+      metalness: 0.2,
+    });
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: accentHex,
+      roughness: 0.28,
+      metalness: 0.45,
+    });
+    mats.push(bodyMat, accentMat);
+    return { bodyMat, accentMat };
+  });
+
+  const goldBodyMat = new THREE.MeshStandardMaterial({
+    color: goldPalette[0],
+    emissive: 0x785610,
+    emissiveIntensity: 0.38,
+    roughness: 0.22,
+    metalness: 0.78,
+  });
+  const goldAccentMat = new THREE.MeshStandardMaterial({
+    color: goldPalette[1],
+    roughness: 0.2,
+    metalness: 0.65,
+  });
+  mats.push(goldBodyMat, goldAccentMat);
+
+  const slots: ChipSlideSlot[] = [];
+  for (let i = 0; i < poolSize; i++) {
+    const isGoldSlot = i >= poolSize - 10;
+    const pal = isGoldSlot ? { bodyMat: goldBodyMat, accentMat: goldAccentMat } : paletteMats[i % paletteMats.length];
+
+    const chipGrp = new THREE.Group();
+    const body = new THREE.Mesh(bodyGeo, pal.bodyMat);
+    body.castShadow = true;
+    const rim = new THREE.Mesh(rimGeo, pal.accentMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.014;
+    const core = new THREE.Mesh(coreGeo, pal.accentMat);
+    chipGrp.add(body, rim, core);
+    chipGrp.visible = false;
+    group.add(chipGrp);
+
+    slots.push({
+      mesh: chipGrp,
+      active: false,
+      elapsed: 0,
+      delay: 0,
+      duration: 0.56,
+      startX: 0,
+      startZ: 0,
+      endX: 0,
+      endZ: 0,
+      arcHeight: 0.22,
+      spinSpeed: 8,
+      isGold: isGoldSlot,
+    });
+  }
+
+  let regularCursor = 0;
+  let goldCursor = Math.max(0, poolSize - 10);
+
+  return {
+    group,
+    launchSlide(startX, startZ, endX, endZ, count = 4, isGoldAward = false) {
+      const clampedCount = Math.min(isGoldAward ? 8 : 6, Math.max(1, count));
+      for (let i = 0; i < clampedCount; i++) {
+        let slot: ChipSlideSlot;
+        if (isGoldAward && poolSize >= 10) {
+          const goldStart = poolSize - 10;
+          const idx = goldStart + ((goldCursor - goldStart) % 10);
+          goldCursor = goldStart + ((goldCursor - goldStart + 1) % 10);
+          slot = slots[idx];
+        } else {
+          const regularCap = Math.max(1, poolSize - 10);
+          slot = slots[regularCursor % regularCap];
+          regularCursor = (regularCursor + 1) % regularCap;
+        }
+
+        const spreadAngle = (i - (clampedCount - 1) / 2) * 0.16;
+        slot.active = true;
+        slot.elapsed = 0;
+        slot.delay = i * 0.042;
+        slot.duration = isGoldAward ? 0.82 : 0.52;
+        slot.startX = startX + Math.sin(spreadAngle) * 0.14;
+        slot.startZ = startZ + Math.cos(spreadAngle) * 0.08;
+        slot.endX = endX + (i - (clampedCount - 1) / 2) * 0.055;
+        slot.endZ = endZ + (i % 2 === 0 ? -0.04 : 0.04);
+        slot.arcHeight = isGoldAward ? 0.34 : 0.18;
+        slot.spinSpeed = (i % 2 === 0 ? 1 : -1) * (isGoldAward ? 12 : 9);
+        slot.mesh.visible = false;
+        slot.mesh.position.set(slot.startX, 0.255, slot.startZ);
+        slot.mesh.rotation.set(0, 0, 0);
+        slot.mesh.scale.setScalar(1);
+      }
+    },
+    update(dt) {
+      for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i];
+        if (!slot.active) continue;
+        slot.elapsed += dt;
+        const activeT = slot.elapsed - slot.delay;
+        if (activeT < 0) continue;
+
+        if (activeT >= slot.duration) {
+          slot.active = false;
+          slot.mesh.visible = false;
+          continue;
+        }
+
+        slot.mesh.visible = true;
+        const u = activeT / slot.duration;
+        const ease = 1 - Math.pow(1 - u, 3);
+        const curX = slot.startX + (slot.endX - slot.startX) * ease;
+        const curZ = slot.startZ + (slot.endZ - slot.startZ) * ease;
+        const bounce = u > 0.78 ? Math.abs(Math.sin(((u - 0.78) / 0.22) * Math.PI)) * 0.055 : 0;
+        const curY = 0.258 + Math.sin(u * Math.PI) * slot.arcHeight + bounce;
+
+        slot.mesh.position.set(curX, curY, curZ);
+        slot.mesh.rotation.y = activeT * slot.spinSpeed;
+        slot.mesh.rotation.x = Math.sin(u * Math.PI) * 0.26;
+        const fadeScale = u > 0.86 ? 1 - ((u - 0.86) / 0.14) * 0.45 : 1 + Math.sin(u * Math.PI) * 0.14;
+        slot.mesh.scale.setScalar(fadeScale);
+      }
+    },
+    dispose() {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}

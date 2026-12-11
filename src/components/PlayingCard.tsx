@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { motion } from 'framer-motion';
 import { Card } from '../types/poker';
 import { formatRank, isRedSuit, suitSymbol } from '../utils/pokerEngine';
 
@@ -9,6 +10,7 @@ interface PlayingCardProps {
   highlight?: boolean;
   dimmed?: boolean;
   interactiveTilt?: boolean;
+  revealGlint?: boolean;
 }
 
 const SIZE_CLASSES: Record<'xs' | 'sm' | 'md' | 'lg', string> = {
@@ -25,6 +27,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
   highlight = false,
   dimmed = false,
   interactiveTilt = false,
+  revealGlint = true,
 }) => {
   const sizeCls = SIZE_CLASSES[size];
 
@@ -49,8 +52,8 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
     const px = (e.clientX - rect.left) / rect.width;
     const py = (e.clientY - rect.top) / rect.height;
 
-    const nx = (px - 0.5) * 2; // -1..1
-    const ny = (py - 0.5) * 2; // -1..1
+    const nx = (px - 0.5) * 2;
+    const ny = (py - 0.5) * 2;
 
     const maxDeg = 18;
     const rx = Number((-ny * maxDeg).toFixed(2));
@@ -120,10 +123,22 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
         canTilt ? 'cursor-pointer' : ''
       } ${
         highlight
-          ? 'ring-2 ring-[#E2BD6C] -translate-y-1 shadow-[0_10px_24px_rgba(226,189,108,0.35)]'
+          ? 'ring-2 ring-[#E2BD6C] -translate-y-1 shadow-[0_10px_24px_rgba(226,189,108,0.4)]'
           : 'border border-slate-300'
       } ${dimmed ? 'opacity-45 grayscale-[35%]' : ''}`}
     >
+      {/* Specular Holographic Reveal Glint on Card Appearance */}
+      {revealGlint && !dimmed && (
+        <motion.div
+          key={`glint-${card.id}`}
+          aria-hidden="true"
+          initial={{ x: '-140%', opacity: 0.75 }}
+          animate={{ x: '180%', opacity: 0 }}
+          transition={{ duration: 0.72, ease: [0.16, 1, 0.3, 1] }}
+          className="pointer-events-none absolute inset-y-0 -left-1/2 w-2/3 z-20 skew-x-[-22deg] bg-gradient-to-r from-transparent via-white/80 to-transparent"
+        />
+      )}
+
       {/* Dynamic specular glare reflection during 3D CSS tilt */}
       {canTilt && tilt.active && (
         <div

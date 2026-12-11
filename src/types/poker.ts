@@ -147,6 +147,7 @@ export interface PokerTableConfig {
   leagueId?: string;
   leagueName?: string;
   clubId?: string;
+  isFriendly?: boolean;
   prizePoolPoints?: number;
   bountyPoints?: number;
   inviteCode?: string;
@@ -336,9 +337,31 @@ export interface PlayerStats {
   quickHandsWon: number;
   tournamentHandsPlayed: number;
   tournamentHandsWon: number;
+  weeklyPoints?: number;
+  tournamentPointsByFormat?: Partial<Record<TournamentFormat, number>>;
   pointsHistory: { hand: number; balance: number; mode: TableMode }[];
   recentHands: HandRecord[];
   sessionHistory?: SessionStatRecord[];
+}
+
+export type UserRole = 'admin' | 'club_privado' | 'usuario_comun';
+
+export type ClubPaymentMethod = 'points' | 'real_money' | 'exempt';
+
+export type ClubSubscriptionStatus = 'active' | 'pending' | 'exempt' | 'none';
+
+export interface ClubSubscriptionPayment {
+  id: string;
+  userId: string;
+  clubId?: string;
+  paymentMethod: 'points' | 'real_money';
+  amountPoints: number;
+  amountUsd: number;
+  periodMonths: number;
+  status: 'completed';
+  referenceCode?: string;
+  paidUntil: string;
+  createdAt: string;
 }
 
 export interface UserProfile {
@@ -346,14 +369,21 @@ export interface UserProfile {
   username: string;
   email: string;
   password: string;
+  passwordHash?: string;
+  role: UserRole;
   avatarColor: string;
   avatarInitials: string;
   pointsBalance: number;
+  friendlyPoints: number;
   leaguePoints: number;
   quickPoints: number;
   tournamentPoints: number;
   tierName: LeagueTier;
   xp?: number;
+  clubFeeExempt?: boolean;
+  clubSubscriptionStatus?: ClubSubscriptionStatus;
+  clubSubscriptionMethod?: ClubPaymentMethod;
+  clubSubscriptionPaidUntil?: string;
   createdAt: string;
   stats: PlayerStats;
 }
@@ -364,8 +394,10 @@ export interface LeaderboardEntry {
   avatarColor: string;
   avatarInitials: string;
   leaguePoints: number;
+  weeklyPoints?: number;
   quickPoints: number;
   tournamentPoints: number;
+  tournamentPointsByFormat?: Partial<Record<TournamentFormat, number>>;
   pointsBalance: number;
   handsPlayed: number;
   quickHandsWon: number;
@@ -451,7 +483,17 @@ export interface PrivateClub {
   ownerName: string;
   accentColor: string;
   isPrivate: boolean;
+  requiresPassword?: boolean;
+  accessPasswordHash?: string;
+  monthlyFeeExempt?: boolean;
+  monthlyFeePoints?: number;
+  monthlyFeeUsd?: number;
   defaultVariant: PokerGameVariant;
+  defaultSmallBlind?: number;
+  defaultBigBlind?: number;
+  defaultStartingStack?: number;
+  defaultAnteMode?: AnteMode;
+  allowMemberBlindControl?: boolean;
   members: PrivateClubMember[];
   createdAt: string;
 }
@@ -565,6 +607,109 @@ export interface EventClockInstance {
   rebuysCount: number;
   addonsCount: number;
   knockoutsCount: number;
+}
+
+export type FriendStatus = 'pending' | 'accepted' | 'declined';
+
+export interface FriendConnection {
+  id: string;
+  requesterId: string;
+  requesterName: string;
+  requesterInitials: string;
+  requesterColor: string;
+  recipientId: string;
+  recipientName: string;
+  recipientInitials: string;
+  recipientColor: string;
+  status: FriendStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type GameInviteTargetType = 'table' | 'tournament' | 'club';
+
+export interface GameInvite {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderInitials: string;
+  senderColor: string;
+  recipientId: string;
+  targetType: GameInviteTargetType;
+  targetId: string;
+  targetName: string;
+  inviteCode: string;
+  variant?: PokerGameVariant;
+  message?: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
+}
+
+export interface DirectMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderInitials: string;
+  senderColor: string;
+  recipientId: string;
+  text: string;
+  inviteId?: string;
+  inviteTargetType?: GameInviteTargetType;
+  inviteTargetId?: string;
+  inviteTargetName?: string;
+  inviteCode?: string;
+  readByRecipient: boolean;
+  createdAt: string;
+}
+
+export interface StreamChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderColor: string;
+  text: string;
+  timestamp: string;
+}
+
+export interface StreamReactionEvent {
+  id: string;
+  emoji: string;
+  label: string;
+  senderName: string;
+  createdAt: number;
+}
+
+export interface LiveStreamSession {
+  id: string;
+  hostUserId: string;
+  hostUsername: string;
+  hostInitials: string;
+  hostColor: string;
+  targetType: 'table' | 'tournament';
+  targetId: string;
+  tableId: string;
+  title: string;
+  tableName: string;
+  variant: PokerGameVariant;
+  hideHostHoleCards: boolean;
+  requiresPassword?: boolean;
+  streamPassword?: string;
+  viewerCount: number;
+  isLive: boolean;
+  startedAt: string;
+  chatMessages: StreamChatMessage[];
+  reactions?: StreamReactionEvent[];
+}
+
+export interface PlayerSearchItem {
+  id: string;
+  username: string;
+  email?: string;
+  role?: UserRole;
+  avatarColor: string;
+  avatarInitials: string;
+  tierName: LeagueTier;
+  leaguePoints: number;
 }
 
 export type AppView = 'table' | 'lobby' | 'clock' | 'leaderboard' | 'profile';

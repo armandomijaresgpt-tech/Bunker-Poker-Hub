@@ -122,15 +122,38 @@ export const ChipFlightOverlay: React.FC<ChipFlightOverlayProps> = ({
                 ? 3
                 : 2;
           const midX = (sx + potX) * 0.5;
-          const apexY = Math.min(sy, potY) - 10;
+          const apexY = Math.min(sy, potY) - 8;
+          const dx = potX - sx;
+          const dy = potY - sy;
+          const railLengthPct = Math.hypot(dx, dy);
+          const railAngleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
 
           return (
             <React.Fragment key={flight.id}>
+              {/* Fluid Felt Sliding Rail Glow */}
+              <motion.div
+                initial={{ opacity: 0, scaleX: 0 }}
+                animate={{ opacity: [0, 0.72, 0], scaleX: [0, 1, 1] }}
+                transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
+                style={{
+                  left: `${sx}%`,
+                  top: `${sy}%`,
+                  width: `${railLengthPct}%`,
+                  transformOrigin: 'left center',
+                  rotate: `${railAngleDeg}deg`,
+                }}
+                className={`absolute h-[3px] -translate-y-1/2 rounded-full ${
+                  flight.isAllIn
+                    ? 'bg-gradient-to-r from-rose-500/20 via-rose-400 to-[#F3D68A]'
+                    : 'bg-gradient-to-r from-white/10 via-[#E2BD6C]/80 to-emerald-400/90'
+                } shadow-[0_0_12px_rgba(226,189,108,0.55)]`}
+              />
+
               {Array.from({ length: chipCount }).map((_, idx) => {
                 const palette = CHIP_COLORS[(flight.seatIndex + idx) % CHIP_COLORS.length];
-                const spreadX = (idx - (chipCount - 1) / 2) * 2.1;
-                const spreadY = (idx % 2 === 0 ? -1 : 1) * 1.4;
-                const delay = idx * 0.045;
+                const spreadX = (idx - (chipCount - 1) / 2) * 1.9;
+                const spreadY = (idx % 2 === 0 ? -1 : 1) * 1.25;
+                const delay = idx * 0.042;
 
                 return (
                   <motion.div
@@ -138,24 +161,24 @@ export const ChipFlightOverlay: React.FC<ChipFlightOverlayProps> = ({
                     initial={{
                       left: `${sx}%`,
                       top: `${sy}%`,
-                      scale: 0.78,
+                      scale: 0.8,
                       opacity: 0,
-                      rotateX: 45,
+                      rotateX: 40,
                       rotateY: 0,
-                      rotateZ: -25,
+                      rotateZ: -20,
                     }}
                     animate={{
                       left: [`${sx}%`, `${midX + spreadX}%`, `${potX + spreadX * 0.45}%`],
                       top: [`${sy}%`, `${apexY + spreadY}%`, `${potY}%`],
-                      scale: [0.85, 1.32, 0.74],
+                      scale: [0.88, 1.28, 0.76],
                       opacity: [0, 1, 1, 0],
-                      rotateX: [45, 200, 390],
-                      rotateY: [0, 160, 320],
-                      rotateZ: [-25, 110, 260],
+                      rotateX: [40, 180, 360],
+                      rotateY: [0, 140, 280],
+                      rotateZ: [-20, 110, 250],
                     }}
                     exit={{ opacity: 0 }}
                     transition={{
-                      duration: 0.56,
+                      duration: 0.54,
                       delay,
                       times: [0, 0.48, 1],
                       ease: [0.22, 1, 0.36, 1],
@@ -174,6 +197,31 @@ export const ChipFlightOverlay: React.FC<ChipFlightOverlayProps> = ({
                   </motion.div>
                 );
               })}
+
+              {/* Sliding Chip Delta Pill */}
+              <motion.div
+                initial={{
+                  left: `${sx}%`,
+                  top: `${sy}%`,
+                  scale: 0.72,
+                  opacity: 0,
+                }}
+                animate={{
+                  left: [`${sx}%`, `${midX}%`, `${potX}%`],
+                  top: [`${sy - 2}%`, `${apexY - 2}%`, `${potY - 2}%`],
+                  scale: [0.85, 1.08, 0.78],
+                  opacity: [0, 0.95, 0],
+                }}
+                transition={{ duration: 0.56, ease: [0.22, 1, 0.36, 1] }}
+                className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border shadow-lg whitespace-nowrap ${
+                  flight.isAllIn
+                    ? 'bg-rose-600/95 border-rose-300 text-white'
+                    : 'bg-[#0C0F16]/95 border-[#E2BD6C]/70 text-[#F3D68A]'
+                }`}
+              >
+                {flight.isAllIn ? 'ALL-IN ' : '+'}
+                {flight.amount.toLocaleString('es-ES')}
+              </motion.div>
 
               {Array.from({ length: 7 }).map((_, pIdx) => {
                 const t = 0.18 + (pIdx / 7) * 0.72;

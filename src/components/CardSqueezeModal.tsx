@@ -26,8 +26,8 @@ export const CardSqueezeModal: React.FC<CardSqueezeModalProps> = ({ card, onReve
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="w-full max-w-sm rounded-2xl luxury-card border border-[#E2BD6C]/45 p-5 shadow-2xl flex flex-col items-center gap-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2.5 sm:p-4">
+      <div className="w-full max-w-sm rounded-2xl luxury-card border border-[#E2BD6C]/45 p-4 sm:p-5 shadow-2xl max-h-[92%] overflow-y-auto flex flex-col items-center gap-3 sm:gap-4">
         <div className="flex items-center justify-between w-full">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-[#E2BD6C]" />

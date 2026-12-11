@@ -1,0 +1,17 @@
+{
+  "name": "Bunker Poker Hub",
+  "short_name": "Bunker Poker",
+  "description": "Plataforma competitiva de poker 3D por puntos, torneos oficiales, ligas y reloj multi-evento.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#08090c",
+  "theme_color": "#08090c",
+  "icons": [
+    {
+      "src": "https://kmegxjmejiaoylccbelc.supabase.co/storage/v1/object/public/Logo/Logo.webp",
+      "sizes": "512x512",
+      "type": "image/webp"
+    }
+  ]
+}

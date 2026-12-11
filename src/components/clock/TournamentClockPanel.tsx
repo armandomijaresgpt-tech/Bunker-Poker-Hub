@@ -8,17 +8,19 @@ import {
   Pause,
   Play,
   Plus,
+  Radio,
   RotateCcw,
   Settings2,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Trophy,
   Users,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import { ClockTournamentPreset } from '../../types/poker';
+import { AnteMode, ClockBlindRow, ClockTournamentPreset } from '../../types/poker';
 import {
   HAND_RANKINGS_LIST,
   formatClockCompactMMSS,
@@ -57,6 +59,9 @@ interface TournamentClockPanelProps {
   onChangeRebuys: (delta: number) => void;
   onChangeAddons: (delta: number) => void;
   onChangeKnockouts: (delta: number) => void;
+  onUpdateLevelsLive?: (nextLevels: ClockBlindRow[], anteModeOverride?: AnteMode) => void;
+  isLiveStreaming?: boolean;
+  onStartOrViewStream?: () => void;
 }
 
 export const TournamentClockPanel: React.FC<TournamentClockPanelProps> = ({
@@ -89,8 +94,12 @@ export const TournamentClockPanel: React.FC<TournamentClockPanelProps> = ({
   onChangeRebuys,
   onChangeAddons,
   onChangeKnockouts,
+  onUpdateLevelsLive,
+  isLiveStreaming = false,
+  onStartOrViewStream,
 }) => {
   const [showHandsModal, setShowHandsModal] = useState(false);
+  const [showLiveIntervals, setShowLiveIntervals] = useState(false);
 
   const rows = preset.levels;
   const safeIdx = Math.min(Math.max(0, currentRowIndex), Math.max(0, rows.length - 1));
@@ -221,6 +230,34 @@ export const TournamentClockPanel: React.FC<TournamentClockPanelProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {!isTvMode && onStartOrViewStream && (
+                <button
+                  type="button"
+                  onClick={onStartOrViewStream}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    isLiveStreaming
+                      ? 'bg-rose-600 text-white border-rose-400 shadow-md shadow-rose-950/40'
+                      : 'bg-[#131720] hover:bg-[#1B202C] border-rose-500/35 text-rose-300'
+                  }`}
+                >
+                  <Radio className={`w-3.5 h-3.5 ${isLiveStreaming ? 'animate-pulse' : ''}`} />
+                  <span>{isLiveStreaming ? 'En Vivo' : 'Transmitir'}</span>
+                </button>
+              )}
+              {!isTvMode && onUpdateLevelsLive && (
+                <button
+                  type="button"
+                  onClick={() => setShowLiveIntervals((v) => !v)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    showLiveIntervals
+                      ? 'bg-[#E2BD6C]/20 border-[#E2BD6C]/50 text-[#F3D68A]'
+                      : 'bg-[#131720] hover:bg-[#1B202C] border-white/15 text-slate-200'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#E2BD6C]" />
+                  <span>Intervalos</span>
+                </button>
+              )}
               {!isTvMode && onEditEvent && (
                 <button
                   type="button"
@@ -558,6 +595,173 @@ export const TournamentClockPanel: React.FC<TournamentClockPanelProps> = ({
         </div>
       </div>
 
+      {/* Real-Time Interactive Blind Interval Customizer Panel */}
+      {!isTvMode && showLiveIntervals && onUpdateLevelsLive && (
+        <div className="rounded-2xl luxury-card border border-[#E2BD6C]/40 p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-white/10">
+            <div>
+              <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-[#E2BD6C]" />
+                <span>Personalización de Intervalos y Ciegas en Tiempo Real</span>
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Ajusta los minutos, ciegas o ante por nivel al instante sin detener el reloj en marcha.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider mr-1">
+                Todos los niveles:
+              </span>
+              {[5, 10, 15, 20].map((presetMin) => (
+                <button
+                  key={presetMin}
+                  type="button"
+                  onClick={() => {
+                    const updated = rows.map((r) =>
+                      r.type === 'level' ? { ...r, durationMin: presetMin } : r
+                    );
+                    onUpdateLevelsLive(updated);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#131722] hover:bg-[#1D2434] border border-white/15 text-[11px] font-mono font-semibold text-emerald-300 cursor-pointer"
+                >
+                  {presetMin}m
+                </button>
+              ))}
+              <select
+                value={preset.anteMode}
+                onChange={(e) => onUpdateLevelsLive(rows, e.target.value as AnteMode)}
+                className="rounded-lg bg-[#131722] border border-white/15 px-2 py-1 text-[11px] text-[#E2BD6C] focus:outline-none cursor-pointer"
+              >
+                <option value="none">Sin Ante</option>
+                <option value="per_player">Ante por jugador</option>
+                <option value="big_blind_ante">Big Blind Ante</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => setShowLiveIntervals(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2 max-h-[260px] overflow-y-auto pr-1">
+            {rows.map((row, idx) => {
+              const isCurrent = idx === safeIdx;
+              const isBreak = row.type === 'break';
+              const lvlNum = levelNumbersByRow[idx];
+
+              const patchRow = (patch: Partial<ClockBlindRow>) => {
+                const updated = rows.map((r, rIdx) => (rIdx === idx ? { ...r, ...patch } : r));
+                onUpdateLevelsLive(updated);
+              };
+
+              return (
+                <div
+                  key={row.id}
+                  className={`rounded-xl border p-2.5 space-y-2 ${
+                    isCurrent
+                      ? 'bg-rose-950/30 border-rose-500/50'
+                      : isBreak
+                        ? 'bg-[#E2BD6C]/10 border-[#E2BD6C]/30'
+                        : 'bg-[#0B0E14] border-white/10'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`text-xs font-mono font-bold ${
+                          isCurrent ? 'text-rose-300' : isBreak ? 'text-[#F3D68A]' : 'text-white'
+                        }`}
+                      >
+                        {isBreak ? row.label || 'Descanso' : `Nivel ${lvlNum}`}
+                      </span>
+                      {isCurrent && (
+                        <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-bold uppercase">
+                          En curso
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => patchRow({ durationMin: Math.max(1, row.durationMin - 1) })}
+                        className="w-6 h-6 rounded bg-[#151A25] border border-white/10 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <input
+                        type="number"
+                        min={1}
+                        max={120}
+                        value={row.durationMin}
+                        onChange={(e) =>
+                          patchRow({ durationMin: Math.max(1, Number(e.target.value) || 1) })
+                        }
+                        className="w-11 rounded bg-[#08090C] border border-white/10 py-0.5 text-center text-xs font-mono font-bold text-emerald-300 tabular-nums"
+                      />
+                      <span className="text-[10px] text-slate-400">m</span>
+                      <button
+                        type="button"
+                        onClick={() => patchRow({ durationMin: Math.min(120, row.durationMin + 1) })}
+                        className="w-6 h-6 rounded bg-[#151A25] border border-white/10 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {!isBreak && (
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                      <label className="block">
+                        <span className="text-slate-500 block mb-0.5">SB</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={row.smallBlind}
+                          onChange={(e) =>
+                            patchRow({ smallBlind: Math.max(1, Number(e.target.value) || 1) })
+                          }
+                          className="w-full rounded bg-[#08090C] border border-white/10 px-1.5 py-1 text-center font-mono text-white tabular-nums"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-slate-500 block mb-0.5">BB</span>
+                        <input
+                          type="number"
+                          min={2}
+                          value={row.bigBlind}
+                          onChange={(e) =>
+                            patchRow({ bigBlind: Math.max(2, Number(e.target.value) || 2) })
+                          }
+                          className="w-full rounded bg-[#08090C] border border-white/10 px-1.5 py-1 text-center font-mono text-white tabular-nums"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-slate-500 block mb-0.5">Ante</span>
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={preset.anteMode === 'none'}
+                          value={preset.anteMode === 'none' ? 0 : row.ante}
+                          onChange={(e) =>
+                            patchRow({ ante: Math.max(0, Number(e.target.value) || 0) })
+                          }
+                          className="w-full rounded bg-[#08090C] border border-white/10 px-1.5 py-1 text-center font-mono text-[#E2BD6C] tabular-nums disabled:opacity-40"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Live Table Control Strip */}
       <div className="rounded-2xl luxury-card border border-white/10 p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 flex-1">
@@ -673,8 +877,8 @@ export const TournamentClockPanel: React.FC<TournamentClockPanelProps> = ({
 
       {/* Hand Rankings Quick Guide Modal */}
       {showHandsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-lg rounded-2xl luxury-card border border-[#E2BD6C]/35 p-6 shadow-2xl max-h-[88vh] overflow-y-auto space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2.5 sm:p-4">
+          <div className="w-full max-w-lg rounded-2xl luxury-card border border-[#E2BD6C]/35 p-4 sm:p-6 shadow-2xl max-h-[92%] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
               <div>
                 <h2 className="font-display text-lg font-bold text-white">

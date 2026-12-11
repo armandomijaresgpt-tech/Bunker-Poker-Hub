@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Bell, BellRing, CalendarClock, CheckCircle2, Clock, Edit3, KeyRound, Layers, ListOrdered, Play, Plus, Share2, Shield, ShieldCheck, Trophy, Users, X, Zap } from 'lucide-react';
+import { Award, Bell, BellRing, CalendarClock, CheckCircle2, Clock, Edit3, KeyRound, Layers, ListOrdered, Play, Plus, Radio, Share2, Shield, ShieldCheck, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
 import { usePokerApp } from '../context/PokerAppContext';
 import { buildBlindSchedule } from '../data/seedData';
 import {
@@ -9,6 +9,12 @@ import {
   TableMode,
   TournamentItem,
 } from '../types/poker';
+import {
+  DEFAULT_FRIENDLY_POINTS,
+  canBroadcastLiveStream,
+  canCreateTournamentsOrLeagues,
+  hasActiveClubPrivilege,
+} from '../utils/authCrypto';
 import { VARIANT_LABELS } from '../utils/pokerEngine';
 import { GameCardArtwork } from './GameCardArtwork';
 import { LeagueManagerModal } from './LeagueManagerModal';
@@ -53,11 +59,17 @@ export const LobbyView: React.FC = () => {
     joinPrivateClubByCode,
     copyRoomInvite,
     createTable,
+    deleteTable,
     assignClockToTarget,
+    liveStreams,
+    openLiveStreamHub,
+    watchLiveStream,
+    openFriendsModal,
     setActiveView,
   } = usePokerApp();
 
   const [tab, setTab] = useState<LobbyTab>('tables');
+  const [confirmDeleteTableId, setConfirmDeleteTableId] = useState<string | null>(null);
   const [tourFilter, setTourFilter] = useState<TournamentFilter>('all');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showTournamentModal, setShowTournamentModal] = useState(false);
@@ -71,16 +83,25 @@ export const LobbyView: React.FC = () => {
   const [modeFilter, setModeFilter] = useState<'all' | TableMode>('all');
   const [leagueFilter, setLeagueFilter] = useState<'all' | string>('all');
   const [clubCodeInput, setClubCodeInput] = useState('');
+  const [clubPasswordInput, setClubPasswordInput] = useState('');
+  const [needsClubPassword, setNeedsClubPassword] = useState(false);
+
+  const canCreateOfficial = canCreateTournamentsOrLeagues(currentUser);
+  const canStream = canBroadcastLiveStream(currentUser);
+  const isUnpaidClubUser = Boolean(
+    currentUser?.role === 'club_privado' && !hasActiveClubPrivilege(currentUser)
+  );
 
   // Create Table state
   const [tableName, setTableName] = useState('');
-  const [tableMode, setTableMode] = useState<TableMode>('club_privado');
+  const [tableIsFriendly, setTableIsFriendly] = useState(true);
+  const [tableMode, setTableMode] = useState<TableMode>('mesa_libre');
   const [tableInviteCode, setTableInviteCode] = useState('');
   const [tableVariant, setTableVariant] = useState<PokerGameVariant>('texas_holdem');
   const [potStructure, setPotStructure] = useState<PotLimitStructure>('Sin Límite');
   const [blindsPreset, setBlindsPreset] = useState<'25-50' | '50-100' | '100-200'>('25-50');
   const [maxSeats, setMaxSeats] = useState<2 | 3 | 6 | 8 | 9>(6);
-  const [startingStack, setStartingStack] = useState(5000);
+  const [startingStack, setStartingStack] = useState(DEFAULT_FRIENDLY_POINTS);
   const [selectedLeague, setSelectedLeague] = useState(leagues[0]?.name ?? 'Liga Diamante Élite');
   const [tableAllowBotFill, setTableAllowBotFill] = useState(false);
   const [selectedStructureTour, setSelectedStructureTour] = useState<TournamentItem | null>(null);
@@ -109,31 +130,45 @@ export const LobbyView: React.FC = () => {
     });
   }, [tournaments, tourFilter]);
 
-  const handleJoinPrivateClub = (e: React.FormEvent) => {
+  const handleJoinPrivateClub = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!clubCodeInput.trim()) return;
-    const ok = joinPrivateClubByCode(clubCodeInput.trim());
+    const clean = clubCodeInput.trim().toUpperCase();
+    if (!clean) return;
+    const matchClub = privateClubs.find(
+      (c) => c.inviteCode.toUpperCase() === clean || c.id.toUpperCase() === clean
+    );
+    if (matchClub?.requiresPassword && !needsClubPassword) {
+      setNeedsClubPassword(true);
+      return;
+    }
+    const ok = await joinPrivateClubByCode(clean, clubPasswordInput);
     if (ok) {
       setClubCodeInput('');
+      setClubPasswordInput('');
+      setNeedsClubPassword(false);
     }
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const [sb, bb] = blindsPreset.split('-').map(Number);
-    const effectiveMaxPlayers = tableMode === 'spin_go' ? 3 : maxSeats;
+    const effectiveFriendly = !canCreateOfficial ? true : tableIsFriendly;
+    const effectiveMode: TableMode = effectiveFriendly ? 'mesa_libre' : tableMode;
+    const effectiveMaxPlayers = effectiveMode === 'spin_go' ? 3 : maxSeats;
+    const effectiveStack = effectiveFriendly ? DEFAULT_FRIENDLY_POINTS : startingStack;
     createTable({
-      name: tableName.trim() || 'Sala Privada Bunker',
-      mode: tableMode,
+      name: tableName.trim() || (effectiveFriendly ? 'Mesa Amistosa entre Amigos' : 'Sala Privada Bunker'),
+      mode: effectiveMode,
       variant: tableVariant,
       potStructure,
       smallBlind: sb,
       bigBlind: bb,
-      startingStack,
-      entryPoints: Math.round(startingStack * 0.5),
+      startingStack: effectiveStack,
+      entryPoints: effectiveFriendly ? 0 : Math.round(effectiveStack * 0.5),
       maxPlayers: effectiveMaxPlayers,
-      leagueName: selectedLeague,
+      leagueName: effectiveFriendly ? 'Circuito Amistoso' : selectedLeague,
       allowBotFill: tableAllowBotFill,
+      isFriendly: effectiveFriendly,
       isRealPlayersRoom: true,
       inviteCode:
         tableInviteCode.trim().toUpperCase() ||
@@ -160,30 +195,49 @@ export const LobbyView: React.FC = () => {
         </div>
 
         {tab !== 'clubs' && (
-          <button
-            type="button"
-            onClick={() => {
-              if (tab === 'tournaments') {
-                setEditingTournament(null);
-                setShowTournamentModal(true);
-              } else if (tab === 'leagues') {
-                setEditingLeague(null);
-                setShowLeagueModal(true);
-              } else {
-                setShowCreateModal(true);
-              }
-            }}
-            className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold shadow-lg shadow-rose-950/40 transition-colors flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>
-              {tab === 'tables'
-                ? 'Crear Partida'
-                : tab === 'tournaments'
-                  ? 'Crear Torneo'
-                  : 'Crear Liga'}
-            </span>
-          </button>
+          tab === 'tables' || canCreateOfficial ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (tab === 'tournaments') {
+                  setEditingTournament(null);
+                  setShowTournamentModal(true);
+                } else if (tab === 'leagues') {
+                  setEditingLeague(null);
+                  setShowLeagueModal(true);
+                } else {
+                  setTableIsFriendly(true);
+                  setStartingStack(DEFAULT_FRIENDLY_POINTS);
+                  setShowCreateModal(true);
+                }
+              }}
+              className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold shadow-lg shadow-rose-950/40 transition-colors flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>
+                {tab === 'tables'
+                  ? canCreateOfficial
+                    ? 'Crear Partida'
+                    : 'Crear Mesa Amistosa'
+                  : tab === 'tournaments'
+                    ? 'Crear Torneo'
+                    : 'Crear Liga'}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => (isUnpaidClubUser ? setTab('clubs') : setShowCreateModal(true))}
+              className="px-3.5 py-2 rounded-xl bg-[#131722] border border-[#E2BD6C]/35 text-[#F3D68A] text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>
+                {isUnpaidClubUser
+                  ? 'Activa tu Club Privado para crear'
+                  : 'Solo Admin / Club Privado crea Torneos y Ligas'}
+              </span>
+            </button>
+          )
         )}
       </div>
 
@@ -225,30 +279,53 @@ export const LobbyView: React.FC = () => {
 
         <form
           onSubmit={handleJoinPrivateClub}
-          className="lg:col-span-5 rounded-2xl luxury-card border border-white/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+          className="lg:col-span-5 rounded-2xl luxury-card border border-white/10 p-4 flex flex-col gap-2.5"
         >
-          <div className="min-w-0">
-            <p className="text-[11px] uppercase tracking-wider text-slate-300 font-semibold flex items-center gap-1.5">
-              <KeyRound className="w-3.5 h-3.5 text-[#E2BD6C]" />
-              <span>Unirse por Código de Sala</span>
-            </p>
-            <p className="text-[11px] text-slate-400">Ej: OBSIDIANA-01 · SASORI-7421</p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <p className="text-[11px] uppercase tracking-wider text-slate-300 font-semibold flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-[#E2BD6C]" />
+                <span>Unirse por Código de Sala</span>
+              </p>
+              <p className="text-[11px] text-slate-400">Ej: BUNKER-CLUB · AMIGOS-20K · OBSIDIANA-01</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                type="text"
+                value={clubCodeInput}
+                onChange={(e) => {
+                  setClubCodeInput(e.target.value);
+                  setNeedsClubPassword(false);
+                }}
+                placeholder="Código de sala..."
+                className="w-36 sm:w-40 rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs text-white font-mono uppercase focus:border-[#E2BD6C] focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="px-3.5 py-2 rounded-xl bg-[#181C26] hover:bg-[#222836] border border-white/15 text-xs font-semibold text-white cursor-pointer"
+              >
+                Entrar
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <input
-              type="text"
-              value={clubCodeInput}
-              onChange={(e) => setClubCodeInput(e.target.value)}
-              placeholder="Código de sala..."
-              className="w-36 sm:w-40 rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs text-white font-mono uppercase focus:border-[#E2BD6C] focus:outline-none"
-            />
-            <button
-              type="submit"
-              className="px-3.5 py-2 rounded-xl bg-[#181C26] hover:bg-[#222836] border border-white/15 text-xs font-semibold text-white cursor-pointer"
-            >
-              Entrar
-            </button>
-          </div>
+          {needsClubPassword && (
+            <div className="flex items-center gap-2 pt-2 border-t border-white/10">
+              <input
+                type="password"
+                autoFocus
+                value={clubPasswordInput}
+                onChange={(e) => setClubPasswordInput(e.target.value)}
+                placeholder="Contraseña del Club Privado..."
+                className="flex-1 rounded-xl bg-[#08090C] border border-[#E2BD6C]/50 px-3 py-1.5 text-xs text-white focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white cursor-pointer"
+              >
+                Confirmar Clave
+              </button>
+            </div>
+          )}
         </form>
       </div>
 
@@ -545,20 +622,32 @@ export const LobbyView: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                         <span
                           className={
-                            t.mode === 'fast_fold'
-                              ? 'text-sky-400'
-                              : t.mode === 'spin_go'
-                                ? 'text-rose-400'
-                                : t.mode === 'club_privado'
-                                  ? 'text-emerald-400'
-                                  : 'text-[#E2BD6C]'
+                            t.isFriendly
+                              ? 'text-emerald-400'
+                              : t.mode === 'fast_fold'
+                                ? 'text-sky-400'
+                                : t.mode === 'spin_go'
+                                  ? 'text-rose-400'
+                                  : t.mode === 'club_privado'
+                                    ? 'text-emerald-400'
+                                    : 'text-[#E2BD6C]'
                           }
                         >
-                          {TABLE_MODE_LABELS[t.mode]}
+                          {t.isFriendly ? 'Partida Amistosa · 20K' : TABLE_MODE_LABELS[t.mode]}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/12 border border-emerald-500/30 text-emerald-300">
-                          {t.allowBotFill === false ? 'Solo Usuarios' : 'Usuarios + Práctica'}
+                        <span
+                          className={`px-1.5 py-0.5 rounded border ${
+                            t.isFriendly
+                              ? 'bg-sky-500/12 border-sky-500/35 text-sky-300'
+                              : 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
+                          }`}
+                        >
+                          {t.isFriendly
+                            ? 'Pts Amistosos (Sin Riesgo)'
+                            : t.allowBotFill === false
+                              ? 'Solo Usuarios'
+                              : 'Usuarios + Práctica'}
                         </span>
                       </div>
                       <h2 className="font-display text-lg font-bold text-white leading-snug mt-1">
@@ -605,6 +694,39 @@ export const LobbyView: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-2">
+                      {tables.length > 1 && (
+                        confirmDeleteTableId === t.id ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              deleteTable(t.id);
+                              setConfirmDeleteTableId(null);
+                            }}
+                            title="Confirmar eliminación de sala"
+                            className="py-2.5 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Borrar</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteTableId(t.id)}
+                            title="Eliminar sala"
+                            className="py-2.5 px-2.5 rounded-xl bg-[#141822] hover:bg-rose-600/20 border border-white/15 hover:border-rose-500/40 text-xs font-semibold text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openFriendsModal('friends')}
+                        title="Invitar amigos a esta mesa"
+                        className="py-2.5 px-2.5 rounded-xl bg-[#141822] hover:bg-[#1D2332] border border-white/15 text-xs font-semibold text-emerald-300 flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => copyRoomInvite(inviteCode, t.name)}
@@ -614,6 +736,36 @@ export const LobbyView: React.FC = () => {
                         <Share2 className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">Invitar</span>
                       </button>
+                      {(() => {
+                        const activeStream = liveStreams.find(
+                          (s) => s.isLive && s.targetType === 'table' && s.targetId === t.id
+                        );
+                        if (!activeStream && !canStream) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              activeStream
+                                ? watchLiveStream(activeStream.id)
+                                : openLiveStreamHub('my_games', {
+                                    targetType: 'table',
+                                    targetId: t.id,
+                                  })
+                            }
+                            title={activeStream ? 'Ver streaming en vivo' : 'Transmitir esta mesa en vivo'}
+                            className={`py-2.5 px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+                              activeStream
+                                ? 'bg-rose-600 text-white border-rose-400'
+                                : 'bg-[#141822] hover:bg-[#1D2332] border-rose-500/35 text-rose-300'
+                            }`}
+                          >
+                            <Radio className={`w-3.5 h-3.5 ${activeStream ? 'animate-pulse' : ''}`} />
+                            <span className="hidden sm:inline">
+                              {activeStream ? 'En Vivo' : 'Stream'}
+                            </span>
+                          </button>
+                        );
+                      })()}
                       <button
                         type="button"
                         onClick={() => assignClockToTarget('table', t.id, true)}
@@ -774,18 +926,20 @@ export const LobbyView: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingTournament(tour);
-                        setShowTournamentModal(true);
-                      }}
-                      title="Editar niveles, premios, fichas y botes de este torneo"
-                      className="py-2 px-2.5 rounded-xl bg-[#161A24] hover:bg-[#1F2433] border border-[#E2BD6C]/35 text-[#F3D68A] text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Editar</span>
-                    </button>
+                    {canCreateOfficial && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingTournament(tour);
+                          setShowTournamentModal(true);
+                        }}
+                        title="Editar niveles, premios, fichas y botes de este torneo"
+                        className="py-2 px-2.5 rounded-xl bg-[#161A24] hover:bg-[#1F2433] border border-[#E2BD6C]/35 text-[#F3D68A] text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Editar</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -809,11 +963,40 @@ export const LobbyView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => copyRoomInvite(tour.inviteCode || tour.id, tour.name)}
-                      title="Invitar amigos a este torneo"
+                      title="Copiar enlace de invitación"
                       className="py-2 px-2 rounded-xl bg-[#161A24] hover:bg-[#1F2433] border border-white/10 text-[#E2BD6C] text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                     </button>
+
+                    {(() => {
+                      const activeTourStream = liveStreams.find(
+                        (s) => s.isLive && s.targetType === 'tournament' && s.targetId === tour.id
+                      );
+                      if (!activeTourStream && !canStream) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            activeTourStream
+                              ? watchLiveStream(activeTourStream.id)
+                              : openLiveStreamHub('my_games', {
+                                  targetType: 'tournament',
+                                  targetId: tour.id,
+                                })
+                          }
+                          title={activeTourStream ? 'Ver streaming del torneo' : 'Transmitir torneo en vivo'}
+                          className={`py-2 px-2.5 rounded-xl border text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+                            activeTourStream
+                              ? 'bg-rose-600 text-white border-rose-400'
+                              : 'bg-[#161A24] hover:bg-[#1F2433] border-rose-500/35 text-rose-300'
+                          }`}
+                        >
+                          <Radio className={`w-3.5 h-3.5 ${activeTourStream ? 'animate-pulse' : ''}`} />
+                          <span>{activeTourStream ? 'En Vivo' : 'Transmitir'}</span>
+                        </button>
+                      );
+                    })()}
 
                     {tour.isScheduled && tour.status === 'Abierto' && !tour.joinedByUser && (
                       <button
@@ -975,17 +1158,19 @@ export const LobbyView: React.FC = () => {
                       Ranking
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingLeague(lg);
-                      setShowLeagueModal(true);
-                    }}
-                    className="w-full py-1.5 px-2.5 rounded-lg bg-[#141822] hover:bg-[#1E2434] border border-[#E2BD6C]/30 text-[11px] font-semibold text-[#F3D68A] flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Editar · Puntos y Botes</span>
-                  </button>
+                  {canCreateOfficial && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingLeague(lg);
+                        setShowLeagueModal(true);
+                      }}
+                      className="w-full py-1.5 px-2.5 rounded-lg bg-[#141822] hover:bg-[#1E2434] border border-[#E2BD6C]/30 text-[11px] font-semibold text-[#F3D68A] flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Editar · Puntos y Botes</span>
+                    </button>
+                  )}
                 </div>
               </article>
             );
@@ -995,8 +1180,8 @@ export const LobbyView: React.FC = () => {
 
       {/* Table Creation Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-md rounded-2xl luxury-card border border-white/15 p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4">
+          <div className="w-full max-w-md rounded-2xl luxury-card border border-white/15 p-4 sm:p-6 shadow-2xl max-h-[92%] overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-white/10">
               <h2 className="font-display text-lg font-bold text-white">Nueva Mesa de Poker</h2>
               <button
@@ -1011,6 +1196,60 @@ export const LobbyView: React.FC = () => {
 
             <form onSubmit={handleCreateSubmit} className="mt-4 space-y-4">
                 <>
+                  {/* Friendly vs Competitive Mode Selector */}
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-slate-300">
+                      Economía de la Partida
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTableIsFriendly(true);
+                          setTableMode('mesa_libre');
+                          setStartingStack(DEFAULT_FRIENDLY_POINTS);
+                        }}
+                        className={`p-2.5 rounded-xl border text-left cursor-pointer transition-colors ${
+                          tableIsFriendly || !canCreateOfficial
+                            ? 'bg-emerald-500/15 border-emerald-400 text-white'
+                            : 'bg-[#08090C] border-white/10 text-slate-400'
+                        }`}
+                      >
+                        <span className="block text-xs font-bold text-emerald-300">
+                          Partida Amistosa
+                        </span>
+                        <span className="block text-[10px] text-slate-400 mt-0.5">
+                          20,000 pts gratuitos que se restablecen al salir.
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!canCreateOfficial}
+                        onClick={() => {
+                          setTableIsFriendly(false);
+                          setStartingStack(5000);
+                        }}
+                        className={`p-2.5 rounded-xl border text-left transition-colors ${
+                          !canCreateOfficial
+                            ? 'bg-[#08090C] border-white/5 text-slate-500 opacity-50 cursor-not-allowed'
+                            : !tableIsFriendly
+                              ? 'bg-[#E2BD6C]/15 border-[#E2BD6C] text-white cursor-pointer'
+                              : 'bg-[#08090C] border-white/10 text-slate-400 cursor-pointer'
+                        }`}
+                      >
+                        <span className="block text-xs font-bold text-[#F3D68A]">
+                          Mesa Competitiva
+                        </span>
+                        <span className="block text-[10px] text-slate-400 mt-0.5">
+                          {canCreateOfficial
+                            ? 'Usa puntos reales y suma en liga.'
+                            : 'Requiere Admin o Club Privado activo.'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">
                       Nombre de la mesa
@@ -1020,7 +1259,7 @@ export const LobbyView: React.FC = () => {
                       required
                       value={tableName}
                       onChange={(e) => setTableName(e.target.value)}
-                      placeholder="Ej. Mesa Nocturna Omaha"
+                      placeholder={tableIsFriendly ? 'Ej. Amistosa Nocturna con Amigos' : 'Ej. Mesa Nocturna Omaha'}
                       className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3.5 py-2.5 text-sm text-white focus:border-[#E2BD6C] focus:outline-none"
                     />
                   </div>
@@ -1030,9 +1269,10 @@ export const LobbyView: React.FC = () => {
                         Tipo de Sala
                       </label>
                       <select
-                        value={tableMode}
+                        value={tableIsFriendly || !canCreateOfficial ? 'mesa_libre' : tableMode}
+                        disabled={tableIsFriendly || !canCreateOfficial}
                         onChange={(e) => setTableMode(e.target.value as TableMode)}
-                        className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2.5 text-sm text-white focus:border-[#E2BD6C] focus:outline-none"
+                        className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2.5 text-sm text-white focus:border-[#E2BD6C] focus:outline-none disabled:opacity-60"
                       >
                         <option value="mesa_libre">Mesa Libre</option>
                         <option value="fast_fold">Fast-Fold Zoom</option>
@@ -1040,7 +1280,7 @@ export const LobbyView: React.FC = () => {
                         <option value="club_privado">Club Privado (Código)</option>
                       </select>
                     </div>
-                    {tableMode === 'club_privado' ? (
+                    {tableMode === 'club_privado' && !tableIsFriendly && canCreateOfficial ? (
                       <div>
                         <label className="block text-xs font-medium text-slate-300 mb-1.5">
                           Código de Club
@@ -1059,15 +1299,15 @@ export const LobbyView: React.FC = () => {
                           Capacidad
                         </label>
                         <select
-                          value={tableMode === 'spin_go' ? 3 : maxSeats}
-                          disabled={tableMode === 'spin_go'}
+                          value={!tableIsFriendly && tableMode === 'spin_go' ? 3 : maxSeats}
+                          disabled={!tableIsFriendly && tableMode === 'spin_go'}
                           onChange={(e) => setMaxSeats(Number(e.target.value) as 2 | 3 | 6 | 8 | 9)}
                           className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2.5 text-sm text-white focus:border-[#E2BD6C] focus:outline-none disabled:opacity-60"
                         >
                           <option value={9}>Full Ring (9 Jugadores)</option>
                           <option value={8}>8 Jugadores</option>
                           <option value={6}>6-Max (6 Jugadores)</option>
-                          <option value={3}>3-Max Spin &amp; Go</option>
+                          <option value={3}>3-Max</option>
                           <option value={2}>Duelo 1v1 (2)</option>
                         </select>
                       </div>
@@ -1121,8 +1361,6 @@ export const LobbyView: React.FC = () => {
                         <option value="100-200">100 / 200 pts</option>
                       </select>
                     </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1.5">
                         Pila Inicial (pts)
@@ -1132,11 +1370,14 @@ export const LobbyView: React.FC = () => {
                         min={1000}
                         max={50000}
                         step={500}
-                        value={startingStack}
+                        disabled={tableIsFriendly || !canCreateOfficial}
+                        value={tableIsFriendly || !canCreateOfficial ? DEFAULT_FRIENDLY_POINTS : startingStack}
                         onChange={(e) => setStartingStack(Number(e.target.value))}
-                        className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3.5 py-2.5 text-sm text-white font-mono focus:border-[#E2BD6C] focus:outline-none"
+                        className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3.5 py-2.5 text-sm text-white font-mono focus:border-[#E2BD6C] focus:outline-none disabled:opacity-65"
                       />
                     </div>
+                  </div>
+                  {!tableIsFriendly && canCreateOfficial && (
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1.5">
                         Liga asociada
@@ -1153,7 +1394,7 @@ export const LobbyView: React.FC = () => {
                         ))}
                       </select>
                     </div>
-                  </div>
+                  )}
                   <label className="flex items-center justify-between gap-3 rounded-xl bg-[#0B0E14] border border-white/10 px-3.5 py-2.5 cursor-pointer">
                     <div>
                       <span className="block text-xs font-semibold text-white">
@@ -1193,8 +1434,8 @@ export const LobbyView: React.FC = () => {
       )}
       {/* Sit & Go Blind Schedule & Payout Structure Modal */}
       {selectedStructureTour && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-lg rounded-2xl luxury-card border border-[#E2BD6C]/35 p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4">
+          <div className="w-full max-w-lg rounded-2xl luxury-card border border-[#E2BD6C]/35 p-4 sm:p-6 shadow-2xl max-h-[92%] overflow-y-auto space-y-4">
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/10">
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-[#E2BD6C] font-semibold">
@@ -1273,19 +1514,21 @@ export const LobbyView: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  const tourToEdit = selectedStructureTour;
-                  setSelectedStructureTour(null);
-                  setEditingTournament(tourToEdit);
-                  setShowTournamentModal(true);
-                }}
-                className="px-4 py-2 rounded-xl bg-[#151A25] border border-[#E2BD6C]/40 text-[#F3D68A] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>Editar Estructura</span>
-              </button>
+              {canCreateOfficial && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tourToEdit = selectedStructureTour;
+                    setSelectedStructureTour(null);
+                    setEditingTournament(tourToEdit);
+                    setShowTournamentModal(true);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#151A25] border border-[#E2BD6C]/40 text-[#F3D68A] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Editar Estructura</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSelectedStructureTour(null)}

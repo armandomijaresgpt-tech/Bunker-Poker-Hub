@@ -134,3 +134,23 @@ input[type="range"].poker-slider::-webkit-slider-thumb:hover {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Automatic 90deg horizontal rotation shell when a smartphone is held in portrait */
+.mobile-landscape-shell-rotated {
+  position: fixed;
+  top: 0;
+  left: 100dvw;
+  width: 100dvh;
+  height: 100dvw;
+  transform: rotate(90deg);
+  transform-origin: top left;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.mobile-landscape-shell-native {
+  width: 100%;
+  min-height: 100dvh;
+  overscroll-behavior: contain;
+}
+

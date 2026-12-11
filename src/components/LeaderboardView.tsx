@@ -3,25 +3,42 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Award,
+  Calendar,
   CalendarClock,
+  Check,
   ChevronRight,
+  Clock,
   Crown,
   Edit3,
   Flame,
   Gift,
+  Layers,
+  MessageSquare,
   Minus,
   Plus,
   Search,
   Sparkles,
   Trophy,
+  UserPlus,
   Zap,
 } from 'lucide-react';
 import { usePokerApp } from '../context/PokerAppContext';
 import { MONTHLY_LEAGUE_RANKS } from '../data/seedData';
-import { LeagueItem, LeagueTier } from '../types/poker';
+import { LeagueItem, LeagueTier, TournamentFormat } from '../types/poker';
 import { LeagueManagerModal } from './LeagueManagerModal';
 
-type RankingMode = 'global' | 'tournaments' | 'quick';
+type RankingMode = 'monthly' | 'weekly' | 'by_tournament' | 'tournaments' | 'quick';
+
+const TOURNAMENT_FORMAT_FILTERS: readonly ('Todos' | TournamentFormat)[] = [
+  'Todos',
+  'Sit & Go Estructurado',
+  'Sit & Go Turbo',
+  'Multi-Mesa (MTT) Profundo',
+  'Knockout Progresivo (Bounty)',
+  'Spin & Go 3-Max',
+  'Freeroll de Puntos',
+  'Heads-Up Eliminatorio',
+];
 
 const TIER_FILTERS: readonly ('Todas' | LeagueTier)[] = [
   'Todas',
@@ -37,6 +54,9 @@ export const LeaderboardView: React.FC = () => {
     currentUser,
     leaderboard,
     leagues,
+    friends,
+    sendFriendRequest,
+    openFriendsModal,
     setInspectedPlayerId,
     setActiveView,
     activeSeasonLabel,
@@ -44,7 +64,8 @@ export const LeaderboardView: React.FC = () => {
     seasonRewards,
     closeMonthlySeasonNow,
   } = usePokerApp();
-  const [rankingMode, setRankingMode] = useState<RankingMode>('global');
+  const [rankingMode, setRankingMode] = useState<RankingMode>('monthly');
+  const [tournamentFormatFilter, setTournamentFormatFilter] = useState<'Todos' | TournamentFormat>('Todos');
   const [playerScope, setPlayerScope] = useState<'all' | 'real'>('all');
   const [tierFilter, setTierFilter] = useState<'Todas' | LeagueTier>('Todas');
   const [search, setSearch] = useState('');
@@ -67,18 +88,41 @@ export const LeaderboardView: React.FC = () => {
     return { pts, currentSpec, nextSpec, progressPct };
   }, [currentUser?.leaguePoints]);
 
+  const getPointsForMode = (entry: (typeof leaderboard)[number]) => {
+    if (rankingMode === 'weekly') {
+      return entry.weeklyPoints ?? Math.round(entry.leaguePoints * 0.34);
+    }
+    if (rankingMode === 'by_tournament') {
+      if (tournamentFormatFilter === 'Todos') return entry.tournamentPoints;
+      const mapVal = entry.tournamentPointsByFormat?.[tournamentFormatFilter];
+      if (typeof mapVal === 'number') return mapVal;
+      return Math.round(entry.tournamentPoints * 0.18);
+    }
+    if (rankingMode === 'tournaments') return entry.tournamentPoints;
+    if (rankingMode === 'quick') return entry.quickPoints;
+    return entry.leaguePoints;
+  };
+
   const sortedAndFiltered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const scoreOf = (entry: (typeof leaderboard)[number]) => {
+      if (rankingMode === 'weekly') {
+        return entry.weeklyPoints ?? Math.round(entry.leaguePoints * 0.34);
+      }
+      if (rankingMode === 'by_tournament') {
+        if (tournamentFormatFilter === 'Todos') return entry.tournamentPoints;
+        const mapVal = entry.tournamentPointsByFormat?.[tournamentFormatFilter];
+        return typeof mapVal === 'number' ? mapVal : Math.round(entry.tournamentPoints * 0.18);
+      }
+      if (rankingMode === 'tournaments') return entry.tournamentPoints;
+      if (rankingMode === 'quick') return entry.quickPoints;
+      return entry.leaguePoints;
+    };
+
     const sorted = [...leaderboard].sort((a, b) => {
-      if (rankingMode === 'tournaments') {
-        if (b.tournamentPoints !== a.tournamentPoints) return b.tournamentPoints - a.tournamentPoints;
-        return b.tournamentsWon - a.tournamentsWon;
-      }
-      if (rankingMode === 'quick') {
-        if (b.quickPoints !== a.quickPoints) return b.quickPoints - a.quickPoints;
-        return b.quickHandsWon - a.quickHandsWon;
-      }
-      return b.leaguePoints - a.leaguePoints;
+      const diff = scoreOf(b) - scoreOf(a);
+      if (diff !== 0) return diff;
+      return b.tournamentsWon - a.tournamentsWon;
     });
 
     return sorted
@@ -89,21 +133,38 @@ export const LeaderboardView: React.FC = () => {
         if (q && !entry.username.toLowerCase().includes(q)) return false;
         return true;
       });
-  }, [leaderboard, rankingMode, playerScope, tierFilter, search]);
+  }, [leaderboard, rankingMode, tournamentFormatFilter, playerScope, tierFilter, search]);
 
   const handleInspect = (playerId: string) => {
     setInspectedPlayerId(playerId);
     setActiveView('profile');
   };
 
-  const getPointsForMode = (entry: (typeof sortedAndFiltered)[number]) => {
-    if (rankingMode === 'tournaments') return entry.tournamentPoints;
-    if (rankingMode === 'quick') return entry.quickPoints;
-    return entry.leaguePoints;
+  const getFriendStatusForEntry = (entryId: string) => {
+    if (!currentUser || entryId === currentUser.id || entryId.startsWith('bot-')) return null;
+    const conn = friends.find(
+      (f) =>
+        (f.requesterId === currentUser.id && f.recipientId === entryId) ||
+        (f.requesterId === entryId && f.recipientId === currentUser.id)
+    );
+    return conn ?? null;
   };
 
+  const pointsColumnLabel =
+    rankingMode === 'weekly'
+      ? 'Pts Semanal'
+      : rankingMode === 'by_tournament'
+        ? tournamentFormatFilter === 'Todos'
+          ? 'Pts Torneos'
+          : `Pts ${tournamentFormatFilter}`
+        : rankingMode === 'tournaments'
+          ? 'Pts Torneos'
+          : rankingMode === 'quick'
+            ? 'Pts Rápidas'
+            : 'Pts Mensual';
+
   return (
-    <section className="max-w-[1280px] mx-auto w-full space-y-6">
+    <section className="max-w-[1280px] mx-auto w-full space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-white/10">
         <div>
           <p className="text-xs font-semibold text-[#E2BD6C] tracking-[0.12em] uppercase">
@@ -113,31 +174,55 @@ export const LeaderboardView: React.FC = () => {
             Clasificación y Ligas Mensuales
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Rangos competitivos Bronce, Plata, Oro, Diamante y Sasori Legend con recompensas automáticas cada fin de temporada.
+            Alterna entre rankings mensuales, semanales, por tipo de torneo y mesas rápidas.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Ranking Mode Switcher */}
-          <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[#0D0F14] border border-white/10">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Ranking Period & Category Switcher */}
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#0D0F14] border border-white/10">
             <button
               type="button"
-              onClick={() => setRankingMode('global')}
+              onClick={() => setRankingMode('monthly')}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
-                rankingMode === 'global'
-                  ? 'bg-[#1A1E28] text-[#E2BD6C] border border-[#E2BD6C]/30'
+                rankingMode === 'monthly'
+                  ? 'bg-[#1A1E28] text-[#E2BD6C] border border-[#E2BD6C]/35'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <Award className="w-3.5 h-3.5" />
-              <span>Global Ligas</span>
+              <Calendar className="w-3.5 h-3.5" />
+              <span>Mensual</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRankingMode('weekly')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                rankingMode === 'weekly'
+                  ? 'bg-[#1A1E28] text-[#E2BD6C] border border-[#E2BD6C]/35'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Semanal</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRankingMode('by_tournament')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                rankingMode === 'by_tournament'
+                  ? 'bg-[#1A1E28] text-[#E2BD6C] border border-[#E2BD6C]/35'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Por Tipo de Torneo</span>
             </button>
             <button
               type="button"
               onClick={() => setRankingMode('tournaments')}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
                 rankingMode === 'tournaments'
-                  ? 'bg-[#1A1E28] text-[#E2BD6C] border border-[#E2BD6C]/30'
+                  ? 'bg-[#1A1E28] text-[#E2BD6C] border border-[#E2BD6C]/35'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -149,7 +234,7 @@ export const LeaderboardView: React.FC = () => {
               onClick={() => setRankingMode('quick')}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
                 rankingMode === 'quick'
-                  ? 'bg-[#1A1E28] text-[#E2BD6C] border border-[#E2BD6C]/30'
+                  ? 'bg-[#1A1E28] text-[#E2BD6C] border border-[#E2BD6C]/35'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -159,6 +244,29 @@ export const LeaderboardView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Tournament Type Sub-Filter Bar */}
+      {rankingMode === 'by_tournament' && (
+        <div className="rounded-2xl luxury-card border border-[#E2BD6C]/25 p-3 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#E2BD6C] px-2">
+            Formato:
+          </span>
+          {TOURNAMENT_FORMAT_FILTERS.map((fmt) => (
+            <button
+              key={fmt}
+              type="button"
+              onClick={() => setTournamentFormatFilter(fmt)}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                tournamentFormatFilter === fmt
+                  ? 'bg-rose-600 text-white shadow-sm'
+                  : 'bg-[#0D1017] text-slate-300 hover:text-white border border-white/10'
+              }`}
+            >
+              {fmt}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Monthly Competitive Season & Automatic Tier Rewards */}
       <div className="rounded-2xl luxury-card border border-[#E2BD6C]/30 p-5 space-y-4">
@@ -410,11 +518,13 @@ export const LeaderboardView: React.FC = () => {
                 </p>
                 <p className="text-xs text-slate-400 font-mono tabular-nums">
                   {getPointsForMode(player).toLocaleString('es-ES')} pts{' '}
-                  {rankingMode === 'tournaments'
-                    ? 'torneo'
-                    : rankingMode === 'quick'
-                      ? 'rápidas'
-                      : 'liga'}
+                  {rankingMode === 'weekly'
+                    ? 'semanal'
+                    : rankingMode === 'by_tournament' || rankingMode === 'tournaments'
+                      ? 'torneo'
+                      : rankingMode === 'quick'
+                        ? 'rápidas'
+                        : 'mensual'}
                 </p>
               </div>
             </div>
@@ -432,10 +542,12 @@ export const LeaderboardView: React.FC = () => {
               </div>
               <div>
                 <span className="text-slate-500 block">
-                  {rankingMode === 'tournaments' ? 'Torneos' : 'Manos Ráp.'}
+                  {rankingMode === 'tournaments' || rankingMode === 'by_tournament' ? 'Torneos' : 'Manos Ráp.'}
                 </span>
                 <span className="font-mono font-semibold text-emerald-400 tabular-nums">
-                  {rankingMode === 'tournaments' ? player.tournamentsWon : player.quickHandsWon}
+                  {rankingMode === 'tournaments' || rankingMode === 'by_tournament'
+                    ? player.tournamentsWon
+                    : player.quickHandsWon}
                 </span>
               </div>
             </div>
@@ -452,18 +564,12 @@ export const LeaderboardView: React.FC = () => {
                 <th className="py-3.5 px-4">Puesto</th>
                 <th className="py-3.5 px-4">Jugador</th>
                 <th className="py-3.5 px-4">División</th>
-                <th className="py-3.5 px-4 text-right">
-                  {rankingMode === 'tournaments'
-                    ? 'Pts Torneos'
-                    : rankingMode === 'quick'
-                      ? 'Pts Rápidas'
-                      : 'Pts Liga Mensual'}
-                </th>
+                <th className="py-3.5 px-4 text-right">{pointsColumnLabel}</th>
                 <th className="py-3.5 px-4 text-right">Reserva Total</th>
                 <th className="py-3.5 px-4 text-right">Victorias</th>
                 <th className="py-3.5 px-4 text-right">Racha</th>
                 <th className="py-3.5 px-4 text-right">Tendencia</th>
-                <th className="py-3.5 px-4 text-right">Perfil</th>
+                <th className="py-3.5 px-4 text-right">Social / Perfil</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5 text-sm">
@@ -542,10 +648,59 @@ export const LeaderboardView: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-400">
-                        <Trophy className="w-3.5 h-3.5" />
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </span>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        {(() => {
+                          if (entry.isHuman || entry.id.startsWith('bot-')) return null;
+                          const conn = getFriendStatusForEntry(entry.id);
+                          if (conn?.status === 'accepted') {
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openFriendsModal('messages', entry.id);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-semibold text-emerald-300 flex items-center gap-1 hover:bg-emerald-500/25 cursor-pointer"
+                              >
+                                <MessageSquare className="w-3 h-3" />
+                                <span>DM</span>
+                              </button>
+                            );
+                          }
+                          if (conn?.status === 'pending') {
+                            return (
+                              <span className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[11px] text-slate-400 inline-flex items-center gap-1">
+                                <Check className="w-3 h-3" />
+                                <span>Pendiente</span>
+                              </span>
+                            );
+                          }
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                sendFriendRequest({
+                                  id: entry.id,
+                                  username: entry.username,
+                                  avatarColor: entry.avatarColor,
+                                  avatarInitials: entry.avatarInitials,
+                                  tierName: entry.tierName,
+                                  leaguePoints: entry.leaguePoints,
+                                });
+                              }}
+                              className="px-2 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-[11px] font-semibold text-rose-300 flex items-center gap-1 cursor-pointer"
+                            >
+                              <UserPlus className="w-3 h-3" />
+                              <span>Agregar</span>
+                            </button>
+                          );
+                        })()}
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-400">
+                          <Trophy className="w-3.5 h-3.5" />
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
                     </td>
                   </tr>
                 ))

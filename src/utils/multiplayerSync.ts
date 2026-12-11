@@ -1,10 +1,15 @@
 import { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import type { PokerGameState } from '../context/PokerAppContext';
 import {
+  DirectMessage,
+  FriendConnection,
+  GameInvite,
   LeagueItem,
+  LiveStreamSession,
   PlayerActionType,
   PokerTableConfig,
   PrivateClub,
+  StreamChatMessage,
   TableChatMessage,
   TournamentItem,
 } from '../types/poker';
@@ -19,14 +24,29 @@ export type MultiplayerSyncEvent =
       table: PokerTableConfig;
     }
   | {
+      type: 'TABLE_DELETE';
+      senderTabId: string;
+      tableId: string;
+    }
+  | {
       type: 'TOURNAMENT_UPSERT';
       senderTabId: string;
       tournament: TournamentItem;
     }
   | {
+      type: 'TOURNAMENT_DELETE';
+      senderTabId: string;
+      tournamentId: string;
+    }
+  | {
       type: 'LEAGUE_UPSERT';
       senderTabId: string;
       league: LeagueItem;
+    }
+  | {
+      type: 'LEAGUE_DELETE';
+      senderTabId: string;
+      leagueId: string;
     }
   | {
       type: 'CLUB_UPSERT';
@@ -72,6 +92,43 @@ export type MultiplayerSyncEvent =
       senderTabId: string;
       tableId: string;
       message: TableChatMessage;
+    }
+  | {
+      type: 'FRIEND_UPSERT';
+      senderTabId: string;
+      friendship: FriendConnection;
+    }
+  | {
+      type: 'FRIEND_DELETE';
+      senderTabId: string;
+      friendshipId: string;
+    }
+  | {
+      type: 'DM_SEND';
+      senderTabId: string;
+      message: DirectMessage;
+    }
+  | {
+      type: 'DM_READ';
+      senderTabId: string;
+      readerId: string;
+      peerId: string;
+    }
+  | {
+      type: 'GAME_INVITE_UPSERT';
+      senderTabId: string;
+      invite: GameInvite;
+    }
+  | {
+      type: 'STREAM_UPSERT';
+      senderTabId: string;
+      stream: LiveStreamSession;
+    }
+  | {
+      type: 'STREAM_CHAT';
+      senderTabId: string;
+      streamId: string;
+      message: StreamChatMessage;
     };
 
 export const TAB_CLIENT_ID = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -122,6 +179,37 @@ export function clearRoomParamFromUrl(): void {
     if (url.searchParams.has('room') || url.searchParams.has('mesa')) {
       url.searchParams.delete('room');
       url.searchParams.delete('mesa');
+      window.history.replaceState({}, '', url.toString());
+    }
+  } catch {
+    // ignore history errors
+  }
+}
+
+export function buildStreamSpectatorUrl(streamId: string): string {
+  if (typeof window === 'undefined') return streamId;
+  const url = new URL(window.location.href);
+  url.searchParams.set('stream', streamId);
+  return url.toString();
+}
+
+export function extractStreamParamFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const val = params.get('stream');
+    return val ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearStreamParamFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('stream')) {
+      url.searchParams.delete('stream');
       window.history.replaceState({}, '', url.toString());
     }
   } catch {

@@ -10,7 +10,7 @@ export const NotificationCenter: React.FC = () => {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed top-16 right-4 z-50 flex flex-col gap-2 w-[calc(100vw-2rem)] max-w-sm"
+      className="pointer-events-none fixed top-11 sm:top-16 right-3 sm:right-4 z-50 flex flex-col gap-2 w-[min(22rem,calc(100%-1.5rem))]"
     >
       {notifications.map((n) => {
         const icon =

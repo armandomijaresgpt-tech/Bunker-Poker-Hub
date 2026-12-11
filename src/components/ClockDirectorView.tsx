@@ -37,8 +37,14 @@ import {
   tournamentToClockPreset,
 } from './clock/clockDefaults';
 
+import {
+  canBroadcastLiveStream,
+  canCreateTournamentsOrLeagues,
+} from '../utils/authCrypto';
+
 export const ClockDirectorView: React.FC = () => {
   const {
+    currentUser,
     tournaments,
     tables,
     leagues,
@@ -56,6 +62,10 @@ export const ClockDirectorView: React.FC = () => {
     stepEventClockLevel,
     jumpEventClockRow,
     updateEventClockCounters,
+    updateClockLevelsLive,
+    liveStreams,
+    startLiveStream,
+    watchLiveStream,
     createTournament,
     updateTournament,
     updateTableConfig,
@@ -63,6 +73,9 @@ export const ClockDirectorView: React.FC = () => {
     joinTable,
     pushNotification,
   } = usePokerApp();
+
+  const canCreateOfficial = canCreateTournamentsOrLeagues(currentUser);
+  const canStream = canBroadcastLiveStream(currentUser);
 
   const [isTvMode, setIsTvMode] = useState(false);
   const [showTutorial, setShowTutorial] = useState(false);
@@ -260,6 +273,14 @@ export const ClockDirectorView: React.FC = () => {
   };
 
   const handleScheduleOfficialTournament = () => {
+    if (!canCreateOfficial) {
+      pushNotification(
+        'Permiso Requerido',
+        'Solo Admin o Club Privado activo puede programar torneos oficiales.',
+        'warning'
+      );
+      return;
+    }
     const playing = previewRows.filter((r) => r.type === 'level');
     const first = playing[0];
     const blindSchedule = clockRowsToBlindSchedule(previewRows, anteMode);
@@ -283,6 +304,7 @@ export const ClockDirectorView: React.FC = () => {
       scheduledStartAt: schedDelayMin > 0 ? Date.now() + schedDelayMin * 60_000 : undefined,
       allowBotFill: true,
     });
+    if (!created) return;
     assignClockToTarget('tournament', created.id, false);
     setShowIncrementEditor(false);
     pushNotification(
@@ -345,18 +367,20 @@ export const ClockDirectorView: React.FC = () => {
                 <span>Asignar Reloj</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleOpenIncrementEditor}
-                className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  showIncrementEditor
-                    ? 'bg-[#E2BD6C] text-[#08090C] border-[#E2BD6C]'
-                    : 'bg-[#12151E] hover:bg-[#1B2030] border-[#E2BD6C]/40 text-[#F3D68A]'
-                }`}
-              >
-                <Sliders className="w-3.5 h-3.5" />
-                <span>Editor de Incrementos</span>
-              </button>
+              {canCreateOfficial && (
+                <button
+                  type="button"
+                  onClick={handleOpenIncrementEditor}
+                  className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    showIncrementEditor
+                      ? 'bg-[#E2BD6C] text-[#08090C] border-[#E2BD6C]'
+                      : 'bg-[#12151E] hover:bg-[#1B2030] border-[#E2BD6C]/40 text-[#F3D68A]'
+                  }`}
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>Editor de Incrementos</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1084,6 +1108,41 @@ export const ClockDirectorView: React.FC = () => {
               knockoutsCount: Math.max(0, focusedResolved.clock.knockoutsCount + d),
             })
           }
+          onUpdateLevelsLive={(nextLevels, anteOverride) =>
+            updateClockLevelsLive(focusedResolved.clock.id, nextLevels, anteOverride)
+          }
+          isLiveStreaming={liveStreams.some(
+            (s) =>
+              s.isLive &&
+              s.targetType === focusedResolved.clock.targetType &&
+              s.targetId === focusedResolved.clock.targetId
+          )}
+          onStartOrViewStream={() => {
+            const existing = liveStreams.find(
+              (s) =>
+                s.isLive &&
+                s.targetType === focusedResolved.clock.targetType &&
+                s.targetId === focusedResolved.clock.targetId
+            );
+            if (existing) {
+              watchLiveStream(existing.id);
+              return;
+            }
+            if (!canStream) {
+              pushNotification(
+                'Solo Espectador',
+                'Los jugadores comunes pueden ver transmisiones en vivo, pero solo Admin o Club Privado activo puede iniciar streams.',
+                'warning'
+              );
+              return;
+            }
+            startLiveStream({
+              targetType: focusedResolved.clock.targetType,
+              targetId: focusedResolved.clock.targetId,
+              title: `Torneo en Vivo · ${focusedResolved.targetName}`,
+              hideHostHoleCards: true,
+            });
+          }}
         />
       ) : (
         <div className="rounded-2xl luxury-card border border-dashed border-white/20 p-10 text-center space-y-3">
@@ -1092,7 +1151,7 @@ export const ClockDirectorView: React.FC = () => {
             No hay ningún reloj asignado todavía
           </h2>
           <p className="text-xs text-slate-400 max-w-md mx-auto">
-            Asigna un reloj individual a cualquier torneo o partida existente, o programa un nuevo torneo oficial con el editor de incrementos.
+            Asigna un reloj individual a cualquier torneo o partida existente para seguir los niveles y tiempos en paralelo.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
             <button
@@ -1102,21 +1161,23 @@ export const ClockDirectorView: React.FC = () => {
             >
               + Asignar Reloj a Torneo o Partida
             </button>
-            <button
-              type="button"
-              onClick={() => setShowIncrementEditor(true)}
-              className="px-4 py-2 rounded-xl bg-[#151A25] border border-[#E2BD6C]/40 text-[#F3D68A] text-xs font-semibold cursor-pointer"
-            >
-              Programar Torneo Oficial
-            </button>
+            {canCreateOfficial && (
+              <button
+                type="button"
+                onClick={() => setShowIncrementEditor(true)}
+                className="px-4 py-2 rounded-xl bg-[#151A25] border border-[#E2BD6C]/40 text-[#F3D68A] text-xs font-semibold cursor-pointer"
+              >
+                Programar Torneo Oficial
+              </button>
+            )}
           </div>
         </div>
       )}
 
       {/* Assign Clock Picker Modal */}
       {showAssignModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
-          <div className="w-full max-w-2xl rounded-2xl luxury-card border border-[#E2BD6C]/35 p-5 shadow-2xl max-h-[88vh] flex flex-col gap-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2.5 sm:p-4">
+          <div className="w-full max-w-2xl rounded-2xl luxury-card border border-[#E2BD6C]/35 p-4 sm:p-5 shadow-2xl max-h-[92%] flex flex-col gap-3 sm:gap-4">
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
               <div>
                 <h2 className="font-display text-lg font-bold text-white">

@@ -17,9 +17,13 @@ const CHIP_INCREMENTS = [25, 50, 100, 250, 500];
 
 interface TableBettingConsoleProps {
   raiseTargetRef?: React.MutableRefObject<number>;
+  compactLandscape?: boolean;
 }
 
-export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseTargetRef }) => {
+export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({
+  raiseTargetRef,
+  compactLandscape = false,
+}) => {
   const { activeTable, gameState, preferences, performHumanAction, rebuyTableStack } = usePokerApp();
 
   const humanSeat = useMemo(
@@ -99,12 +103,16 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
 
   return (
     <div
-      className={`w-full sm:w-[342px] md:w-[356px] rounded-2xl bg-[#0A0C12]/94 backdrop-blur-md border px-2.5 py-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.76)] transition-colors flex flex-col gap-1 ${
+      className={`${
+        compactLandscape
+          ? 'w-[288px] sm:w-[318px] rounded-xl px-2 py-1 gap-0.5'
+          : 'w-full sm:w-[342px] md:w-[356px] rounded-2xl px-2.5 py-1.5 gap-1'
+      } bg-[#0A0C12]/94 backdrop-blur-md border shadow-[0_14px_34px_rgba(0,0,0,0.76)] transition-colors flex flex-col ${
         isHumanTurn ? 'border-[#E2BD6C]/65 shadow-[0_0_26px_rgba(226,189,108,0.18)]' : 'border-white/14'
       }`}
     >
       {/* Console Header */}
-      <div className="flex items-center justify-between gap-2 text-[10px]">
+      <div className={`flex items-center justify-between gap-2 ${compactLandscape ? 'text-[9px]' : 'text-[10px]'}`}>
         <GameTooltip
           title="Selector de Fichas y Apuesta"
           content="Toca las fichas para apilar puntos o usa el deslizador y los botones rápidos para ajustar tu subida."
@@ -112,7 +120,7 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
           align="left"
         >
           <span className="font-semibold text-slate-200 cursor-help border-b border-dotted border-white/25 truncate">
-            Selector de Fichas y Apuesta
+            {compactLandscape ? 'Fichas y Apuesta' : 'Selector de Fichas y Apuesta'}
           </span>
         </GameTooltip>
 
@@ -132,8 +140,12 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
       </div>
 
       {/* Tactile Chips + Quick Presets Row */}
-      <div className="flex items-center justify-between gap-2 w-full min-w-0">
-        <div className="rounded-xl bg-[#07090D] border border-white/10 px-1.5 py-1 flex items-center gap-1 shadow-inner shrink-0">
+      <div className={`flex items-center justify-between ${compactLandscape ? 'gap-1' : 'gap-2'} w-full min-w-0`}>
+        <div
+          className={`rounded-xl bg-[#07090D] border border-white/10 ${
+            compactLandscape ? 'px-1 py-0.5 gap-0.5' : 'px-1.5 py-1 gap-1'
+          } flex items-center shadow-inner shrink-0`}
+        >
           {CHIP_INCREMENTS.map((val) => (
             <PokerChipButton
               key={val}
@@ -146,7 +158,7 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
         </div>
 
         <div
-          className={`grid grid-cols-2 gap-1 flex-1 min-w-0 transition-opacity ${
+          className={`grid grid-cols-2 ${compactLandscape ? 'gap-0.5' : 'gap-1'} flex-1 min-w-0 transition-opacity ${
             !isHumanTurn || !canRaise ? 'opacity-65' : ''
           }`}
         >
@@ -160,7 +172,9 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
               type="button"
               disabled={!isHumanTurn || !canRaise}
               onClick={() => setPresetBet('min')}
-              className="w-full py-1 px-1 rounded-lg bg-[#171A24] hover:bg-[#232836] disabled:cursor-not-allowed border border-white/12 text-[10px] font-semibold text-slate-100 transition-colors cursor-pointer truncate"
+              className={`w-full ${
+                compactLandscape ? 'py-0.5 text-[9px]' : 'py-1 text-[10px]'
+              } px-1 rounded-md bg-[#171A24] hover:bg-[#232836] disabled:cursor-not-allowed border border-white/12 font-semibold text-slate-100 transition-colors cursor-pointer truncate`}
             >
               Mín
             </button>
@@ -177,7 +191,9 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
               type="button"
               disabled={!isHumanTurn || !canRaise}
               onClick={() => setPresetBet('3bb')}
-              className="w-full py-1 px-1 rounded-lg bg-[#171A24] hover:bg-[#232836] disabled:cursor-not-allowed border border-white/12 text-[10px] font-semibold text-slate-100 transition-colors cursor-pointer truncate"
+              className={`w-full ${
+                compactLandscape ? 'py-0.5 text-[9px]' : 'py-1 text-[10px]'
+              } px-1 rounded-md bg-[#171A24] hover:bg-[#232836] disabled:cursor-not-allowed border border-white/12 font-semibold text-slate-100 transition-colors cursor-pointer truncate`}
             >
               3 BB
             </button>
@@ -193,7 +209,9 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
               type="button"
               disabled={!isHumanTurn || !canRaise}
               onClick={() => setPresetBet('pot')}
-              className="w-full py-1 px-1 rounded-lg bg-[#171A24] hover:bg-[#232836] disabled:cursor-not-allowed border border-white/12 text-[10px] font-semibold text-slate-100 transition-colors cursor-pointer truncate"
+              className={`w-full ${
+                compactLandscape ? 'py-0.5 text-[9px]' : 'py-1 text-[10px]'
+              } px-1 rounded-md bg-[#171A24] hover:bg-[#232836] disabled:cursor-not-allowed border border-white/12 font-semibold text-slate-100 transition-colors cursor-pointer truncate`}
             >
               Bote
             </button>
@@ -214,7 +232,9 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
               type="button"
               disabled={!isHumanTurn || !canRaise}
               onClick={() => setPresetBet('allin')}
-              className="w-full py-1 px-1 rounded-lg bg-rose-950/80 hover:bg-rose-900/85 disabled:cursor-not-allowed border border-rose-500/45 text-[10px] font-bold text-rose-200 transition-colors cursor-pointer truncate"
+              className={`w-full ${
+                compactLandscape ? 'py-0.5 text-[9px]' : 'py-1 text-[10px]'
+              } px-1 rounded-md bg-rose-950/80 hover:bg-rose-900/85 disabled:cursor-not-allowed border border-rose-500/45 font-bold text-rose-200 transition-colors cursor-pointer truncate`}
             >
               {isPotLimit ? 'Máx PL' : 'Máx'}
             </button>
@@ -224,7 +244,7 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
 
       {/* Stepper + Slider + Exact Numeric Input */}
       <div
-        className={`flex items-center gap-1.5 transition-opacity ${
+        className={`flex items-center gap-1 transition-opacity ${
           !isHumanTurn || !canRaise ? 'opacity-65' : ''
         }`}
       >
@@ -233,9 +253,11 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
           disabled={!isHumanTurn || !canRaise}
           onClick={() => stepRaise(-gameState.effectiveBigBlind)}
           aria-label="Disminuir apuesta"
-          className="w-6 h-6 rounded-lg bg-[#171A24] hover:bg-[#232836] disabled:opacity-40 border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+          className={`${
+            compactLandscape ? 'w-5 h-5' : 'w-6 h-6'
+          } rounded-md bg-[#171A24] hover:bg-[#232836] disabled:opacity-40 border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer shrink-0`}
         >
-          <Minus className="w-3 h-3" />
+          <Minus className="w-2.5 h-2.5" />
         </button>
 
         <input
@@ -256,9 +278,11 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
           disabled={!isHumanTurn || !canRaise}
           onClick={() => stepRaise(gameState.effectiveBigBlind)}
           aria-label="Aumentar apuesta"
-          className="w-6 h-6 rounded-lg bg-[#171A24] hover:bg-[#232836] disabled:opacity-40 border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+          className={`${
+            compactLandscape ? 'w-5 h-5' : 'w-6 h-6'
+          } rounded-md bg-[#171A24] hover:bg-[#232836] disabled:opacity-40 border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer shrink-0`}
         >
-          <Plus className="w-3 h-3" />
+          <Plus className="w-2.5 h-2.5" />
         </button>
 
         <GameTooltip
@@ -283,7 +307,9 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
               )
             }
             aria-label="Valor numérico de apuesta en puntos"
-            className="w-16 rounded-lg bg-[#07090D] border border-[#E2BD6C]/35 px-1.5 py-1 text-right font-mono text-[11px] font-bold text-[#F3D68A] tabular-nums focus:border-[#E2BD6C] focus:outline-none disabled:cursor-not-allowed"
+            className={`${
+              compactLandscape ? 'w-12 px-1 py-0.5 text-[10px]' : 'w-16 px-1.5 py-1 text-[11px]'
+            } rounded-md bg-[#07090D] border border-[#E2BD6C]/35 text-right font-mono font-bold text-[#F3D68A] tabular-nums focus:border-[#E2BD6C] focus:outline-none disabled:cursor-not-allowed`}
           />
         </GameTooltip>
       </div>
@@ -296,20 +322,26 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.98 }}
             onClick={rebuyTableStack}
-            className="w-full py-1.5 px-3 rounded-xl bg-[#E2BD6C]/15 hover:bg-[#E2BD6C]/25 border border-[#E2BD6C]/45 text-[#F3D68A] text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className={`w-full ${
+              compactLandscape ? 'py-1 text-[10px]' : 'py-1.5 text-[11px]'
+            } px-2.5 rounded-lg bg-[#E2BD6C]/15 hover:bg-[#E2BD6C]/25 border border-[#E2BD6C]/45 text-[#F3D68A] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer`}
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className="w-3 h-3" />
             <span>Recargar Fichas en Mesa</span>
           </motion.button>
         ) : (
-          <div className="rounded-lg bg-[#07090D]/90 border border-white/10 px-2.5 py-1 text-center text-[10px] text-slate-400">
+          <div
+            className={`rounded-lg bg-[#07090D]/90 border border-white/10 px-2 ${
+              compactLandscape ? 'py-0.5 text-[9px]' : 'py-1 text-[10px]'
+            } text-center text-slate-400 truncate`}
+          >
             {gameState.tournamentFinished
-              ? 'Torneo finalizado · Inicia otro desde el botón central.'
+              ? 'Torneo finalizado · Inicia otro desde el centro.'
               : 'Pulsa el botón central en la mesa para repartir.'}
           </div>
         )
       ) : (
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-1">
           <GameTooltip
             title="Retirarse (Fold)"
             content="Abandonas la mano actual y cedes las fichas ya colocadas en el bote."
@@ -322,11 +354,13 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
               whileHover={isHumanTurn ? { y: -1 } : undefined}
               whileTap={isHumanTurn ? { scale: 0.96 } : undefined}
               onClick={() => performHumanAction('fold')}
-              className="w-full h-8 px-2 rounded-xl bg-[#171A24] hover:bg-[#232836] disabled:opacity-45 disabled:cursor-not-allowed border border-white/12 text-slate-200 text-[11px] font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
+              className={`w-full ${
+                compactLandscape ? 'h-6 text-[10px] px-1.5' : 'h-8 text-[11px] px-2'
+              } rounded-lg bg-[#171A24] hover:bg-[#232836] disabled:opacity-45 disabled:cursor-not-allowed border border-white/12 text-slate-200 font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer`}
             >
-              <ShieldAlert className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <ShieldAlert className="w-3 h-3 text-slate-400 shrink-0" />
               <span className="truncate">Retirarse</span>
-              {hotkeysOn && (
+              {hotkeysOn && !compactLandscape && (
                 <kbd className="hidden sm:inline-block px-1 py-0.5 rounded bg-black/45 border border-white/10 font-mono text-[9px] text-slate-400 leading-none">
                   {foldKey}
                 </kbd>
@@ -350,13 +384,15 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
               whileHover={isHumanTurn ? { y: -1 } : undefined}
               whileTap={isHumanTurn ? { scale: 0.96 } : undefined}
               onClick={() => performHumanAction(toCall === 0 ? 'check' : 'call')}
-              className="w-full h-8 px-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 disabled:opacity-45 disabled:cursor-not-allowed border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
+              className={`w-full ${
+                compactLandscape ? 'h-6 text-[10px] px-1.5' : 'h-8 text-[11px] px-2'
+              } rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 disabled:opacity-45 disabled:cursor-not-allowed border border-emerald-500/40 text-emerald-300 font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer`}
             >
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <CheckCircle2 className="w-3 h-3 shrink-0" />
               <span className="truncate">
                 {toCall === 0 ? 'Pasar' : `Igualar ${Math.min(toCall, humanSeat?.points ?? 0)}`}
               </span>
-              {hotkeysOn && (
+              {hotkeysOn && !compactLandscape && (
                 <kbd className="hidden sm:inline-block px-1 py-0.5 rounded bg-black/45 border border-emerald-400/25 font-mono text-[9px] text-emerald-200 leading-none">
                   {callKey}
                 </kbd>
@@ -379,9 +415,11 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
               onClick={() =>
                 performHumanAction(raiseTarget >= rawStackCap ? 'allin' : 'raise', raiseTarget)
               }
-              className="w-full h-8 px-2 rounded-xl bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 disabled:opacity-45 disabled:cursor-not-allowed text-white text-[11px] font-bold shadow-[0_8px_20px_rgba(225,29,72,0.4)] transition-all flex items-center justify-center gap-1 cursor-pointer"
+              className={`w-full ${
+                compactLandscape ? 'h-6 text-[10px] px-1.5' : 'h-8 text-[11px] px-2'
+              } rounded-lg bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold shadow-[0_8px_20px_rgba(225,29,72,0.4)] transition-all flex items-center justify-center gap-1 cursor-pointer`}
             >
-              <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+              <ArrowUpRight className="w-3 h-3 shrink-0" />
               <span className="truncate">
                 {raiseTarget >= rawStackCap
                   ? `All-In ${rawStackCap}`
@@ -389,7 +427,7 @@ export const TableBettingConsole: React.FC<TableBettingConsoleProps> = ({ raiseT
                     ? `Apostar ${raiseTarget}`
                     : `Subir ${raiseTarget}`}
               </span>
-              {hotkeysOn && (
+              {hotkeysOn && !compactLandscape && (
                 <kbd className="hidden sm:inline-block px-1 py-0.5 rounded bg-black/30 border border-white/25 font-mono text-[9px] text-white leading-none">
                   {raiseKey}
                 </kbd>

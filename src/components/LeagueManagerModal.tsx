@@ -54,8 +54,9 @@ export const LeagueManagerModal: React.FC<LeagueManagerModalProps> = ({
   initialLeague,
   onClose,
 }) => {
-  const { currentUser, createLeague, updateLeague, pushNotification } = usePokerApp();
+  const { currentUser, createLeague, updateLeague, deleteLeague, pushNotification } = usePokerApp();
   const isEdit = Boolean(initialLeague);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [activeTab, setActiveTab] = useState<LeagueModalTab>('general');
 
   // General
@@ -89,6 +90,7 @@ export const LeagueManagerModal: React.FC<LeagueManagerModalProps> = ({
     if (!open) return;
     setActiveTab(initialLeague ? 'points' : 'general');
     setSessionSubTab('roster');
+    setConfirmDelete(false);
     if (initialLeague) {
       setName(initialLeague.name);
       setLeagueType(initialLeague.leagueType);
@@ -338,8 +340,8 @@ export const LeagueManagerModal: React.FC<LeagueManagerModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-5">
-      <div className="w-full max-w-4xl rounded-2xl luxury-card border border-[#E2BD6C]/35 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2 sm:p-5">
+      <div className="w-full max-w-4xl rounded-2xl luxury-card border border-[#E2BD6C]/35 shadow-2xl flex flex-col max-h-[92%] overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 bg-[#0B0D13]">
           <div className="min-w-0">
@@ -1030,10 +1032,46 @@ export const LeagueManagerModal: React.FC<LeagueManagerModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-white/10 bg-[#0B0D13] flex items-center justify-between gap-2">
-          <span className="text-[11px] text-slate-400">
-            Puntos, jornadas, ROI y botes se guardan individualmente en esta liga.
-          </span>
+        <div className="px-4 sm:px-5 py-3 border-t border-white/10 bg-[#0B0D13] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {isEdit && initialLeague ? (
+              confirmDelete ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      deleteLeague(initialLeague.id);
+                      onClose();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Confirmar Eliminar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="px-2.5 py-1.5 rounded-xl bg-[#1A1D26] text-slate-300 text-xs font-semibold cursor-pointer"
+                  >
+                    No
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="px-3 py-1.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/35 text-rose-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Eliminar Liga</span>
+                </button>
+              )
+            ) : (
+              <span className="text-[11px] text-slate-400">
+                Puntos, jornadas, ROI y botes se guardan individualmente en esta liga.
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <button
               type="button"

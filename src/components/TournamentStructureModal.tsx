@@ -65,12 +65,14 @@ export const TournamentStructureModal: React.FC<TournamentStructureModalProps> =
     leagues,
     createTournament,
     updateTournament,
+    deleteTournament,
     assignClockToTarget,
     resetEventClockMatch,
     pushNotification,
   } = usePokerApp();
 
   const isEdit = Boolean(initialTournament);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [activeTab, setActiveTab] = useState<ModalTab>('general');
 
   // General
@@ -117,6 +119,7 @@ export const TournamentStructureModal: React.FC<TournamentStructureModalProps> =
   useEffect(() => {
     if (!open) return;
     setActiveTab('general');
+    setConfirmDelete(false);
     if (initialTournament) {
       setName(initialTournament.name);
       setFormat(initialTournament.format);
@@ -365,6 +368,7 @@ export const TournamentStructureModal: React.FC<TournamentStructureModalProps> =
       }
     } else {
       const created = createTournament(payload);
+      if (!created) return;
       if (openClockAfter) {
         assignClockToTarget('tournament', created.id, true);
       }
@@ -373,8 +377,8 @@ export const TournamentStructureModal: React.FC<TournamentStructureModalProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-5">
-      <div className="w-full max-w-4xl rounded-2xl luxury-card border border-[#E2BD6C]/35 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2 sm:p-5">
+      <div className="w-full max-w-4xl rounded-2xl luxury-card border border-[#E2BD6C]/35 shadow-2xl flex flex-col max-h-[92%] overflow-hidden">
         {/* Modal Header */}
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 bg-[#0B0D13]">
           <div className="min-w-0">
@@ -1302,22 +1306,58 @@ export const TournamentStructureModal: React.FC<TournamentStructureModalProps> =
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-white/10 bg-[#0B0D13] flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] text-slate-400">
-            Todo se guarda individualmente para este torneo.
-          </span>
+        <div className="px-4 sm:px-5 py-3 border-t border-white/10 bg-[#0B0D13] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {isEdit && initialTournament ? (
+              confirmDelete ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      deleteTournament(initialTournament.id);
+                      onClose();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Confirmar Eliminar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="px-2.5 py-1.5 rounded-xl bg-[#1A1D26] text-slate-300 text-xs font-semibold cursor-pointer"
+                  >
+                    No
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="px-3 py-1.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/35 text-rose-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Eliminar Torneo</span>
+                </button>
+              )
+            ) : (
+              <span className="text-[11px] text-slate-400">
+                Todo se guarda individualmente para este torneo.
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-[#1A1D26] text-slate-300 hover:text-white text-xs font-semibold cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-[#1A1D26] text-slate-300 hover:text-white text-xs font-semibold cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="button"
               onClick={() => saveAndMaybeOpenClock(true)}
-              className="px-4 py-2 rounded-xl bg-[#151B27] hover:bg-[#1E2738] border border-[#E2BD6C]/45 text-[#F3D68A] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-[#151B27] hover:bg-[#1E2738] border border-[#E2BD6C]/45 text-[#F3D68A] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <Clock className="w-3.5 h-3.5" />
               <span>{isEdit ? 'Guardar y Abrir Reloj' : 'Crear y Asignar Reloj'}</span>
@@ -1325,7 +1365,7 @@ export const TournamentStructureModal: React.FC<TournamentStructureModalProps> =
             <button
               type="button"
               onClick={() => saveAndMaybeOpenClock(false)}
-              className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer shadow-lg shadow-rose-950/40"
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer shadow-lg shadow-rose-950/40"
             >
               {isEdit ? 'Guardar Cambios' : 'Crear Torneo'}
             </button>

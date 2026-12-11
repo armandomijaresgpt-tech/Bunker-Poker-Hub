@@ -12,15 +12,32 @@ import {
   RefreshCw,
   Share2,
   Shield,
+  Sliders,
   Trash2,
+  TrendingUp,
   Unlock,
   UserMinus,
   Users,
   X,
 } from 'lucide-react';
 import { usePokerApp } from '../context/PokerAppContext';
-import { PokerGameVariant, PotLimitStructure, PrivateClub } from '../types/poker';
+import { AnteMode, PokerGameVariant, PotLimitStructure, PrivateClub } from '../types/poker';
+import {
+  CLUB_PRIVADO_MONTHLY_FEE_POINTS,
+  CLUB_PRIVADO_MONTHLY_FEE_USD,
+  canCreatePrivateClub,
+  hasActiveClubPrivilege,
+  isClubFeeExemptUser,
+} from '../utils/authCrypto';
 import { VARIANT_LABELS } from '../utils/pokerEngine';
+
+const CLUB_BLIND_PRESETS: { label: string; sb: number; bb: number }[] = [
+  { label: '25/50', sb: 25, bb: 50 },
+  { label: '50/100', sb: 50, bb: 100 },
+  { label: '100/200', sb: 100, bb: 200 },
+  { label: '250/500', sb: 250, bb: 500 },
+  { label: '500/1K', sb: 500, bb: 1000 },
+];
 
 const CLUB_ACCENT_OPTIONS = [
   { label: 'Carmesí Bunker', value: '#E11D48' },
@@ -43,14 +60,28 @@ export const PrivateClubsPanel: React.FC = () => {
     leavePrivateClub,
     removeClubMember,
     createClubTable,
+    adjustClubTableBlinds,
     joinTable,
     joinPrivateClubByCode,
+    payClubMonthlyFee,
     copyRoomInvite,
   } = usePokerApp();
 
+  const canCreateClub = canCreatePrivateClub(currentUser);
+  const isClubUser = currentUser?.role === 'club_privado';
+  const isExemptClubUser = isClubFeeExemptUser(currentUser);
+  const hasActiveClubSub = hasActiveClubPrivilege(currentUser);
+
   const [selectedClubId, setSelectedClubId] = useState<string>(() => privateClubs[0]?.id ?? '');
   const [joinCode, setJoinCode] = useState('');
+  const [passwordModalClub, setPasswordModalClub] = useState<PrivateClub | null>(null);
+  const [clubJoinPassword, setClubJoinPassword] = useState('');
+  const [usdPaymentRef, setUsdPaymentRef] = useState('');
+  const [isPayingFee, setIsPayingFee] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [editingBlindTableId, setEditingBlindTableId] = useState<string | null>(null);
+  const [customTableSb, setCustomTableSb] = useState<number>(50);
+  const [customTableBb, setCustomTableBb] = useState<number>(100);
 
   // Create Club Modal
   const [showCreateClubModal, setShowCreateClubModal] = useState(false);
@@ -60,6 +91,13 @@ export const PrivateClubsPanel: React.FC = () => {
   const [clubDefaultVariant, setClubDefaultVariant] = useState<PokerGameVariant>('texas_holdem');
   const [clubAccent, setClubAccent] = useState('#E11D48');
   const [clubIsPrivate, setClubIsPrivate] = useState(true);
+  const [clubRequiresPassword, setClubRequiresPassword] = useState(false);
+  const [clubPassword, setClubPassword] = useState('');
+  const [clubDefaultSb, setClubDefaultSb] = useState(50);
+  const [clubDefaultBb, setClubDefaultBb] = useState(100);
+  const [clubDefaultStack, setClubDefaultStack] = useState(10000);
+  const [clubDefaultAnteMode, setClubDefaultAnteMode] = useState<AnteMode>('per_player');
+  const [clubAllowMemberBlinds, setClubAllowMemberBlinds] = useState(true);
 
   // Edit Club Modal
   const [editingClub, setEditingClub] = useState<PrivateClub | null>(null);
@@ -68,13 +106,18 @@ export const PrivateClubsPanel: React.FC = () => {
   const [editVariant, setEditVariant] = useState<PokerGameVariant>('texas_holdem');
   const [editAccent, setEditAccent] = useState('#E11D48');
   const [editIsPrivate, setEditIsPrivate] = useState(true);
+  const [editDefaultSb, setEditDefaultSb] = useState(50);
+  const [editDefaultBb, setEditDefaultBb] = useState(100);
+  const [editDefaultStack, setEditDefaultStack] = useState(10000);
+  const [editDefaultAnteMode, setEditDefaultAnteMode] = useState<AnteMode>('per_player');
+  const [editAllowMemberBlinds, setEditAllowMemberBlinds] = useState(true);
 
   // Create Club Table Modal
   const [showCreateTableModal, setShowCreateTableModal] = useState(false);
   const [newTableName, setNewTableName] = useState('');
   const [newTableVariant, setNewTableVariant] = useState<PokerGameVariant>('texas_holdem');
   const [newTablePotStructure, setNewTablePotStructure] = useState<PotLimitStructure>('Sin Límite');
-  const [newTableBlinds, setNewTableBlinds] = useState<'25-50' | '50-100' | '100-200' | '250-500'>('50-100');
+  const [newTableBlinds, setNewTableBlinds] = useState<'25-50' | '50-100' | '100-200' | '250-500' | '500-1000'>('50-100');
   const [newTableMaxSeats, setNewTableMaxSeats] = useState<2 | 3 | 6 | 8 | 9>(6);
   const [newTableStack, setNewTableStack] = useState(10000);
   const [newTableInviteCode, setNewTableInviteCode] = useState('');
@@ -98,29 +141,62 @@ export const PrivateClubsPanel: React.FC = () => {
     window.setTimeout(() => setCopiedId((prev) => (prev === key ? null : prev)), 1800);
   };
 
-  const handleQuickJoinClub = (e: React.FormEvent) => {
+  const handleQuickJoinClub = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!joinCode.trim()) return;
     const clean = joinCode.trim().toUpperCase();
     const matchClub = privateClubs.find(
       (c) => c.inviteCode.toUpperCase() === clean || c.id.toUpperCase() === clean
     );
-    const ok = joinPrivateClubByCode(clean);
+    if (matchClub?.requiresPassword) {
+      setClubJoinPassword('');
+      setPasswordModalClub(matchClub);
+      return;
+    }
+    const ok = await joinPrivateClubByCode(clean);
     if (ok) {
       if (matchClub) setSelectedClubId(matchClub.id);
       setJoinCode('');
     }
   };
 
-  const handleCreateClub = (e: React.FormEvent) => {
+  const handleJoinClubWithPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    const created = createPrivateClub({
+    if (!passwordModalClub) return;
+    const ok = await joinPrivateClubByCode(passwordModalClub.inviteCode, clubJoinPassword);
+    if (ok) {
+      setSelectedClubId(passwordModalClub.id);
+      setPasswordModalClub(null);
+      setClubJoinPassword('');
+      setJoinCode('');
+    }
+  };
+
+  const handleJoinSelectedClub = async (club: PrivateClub) => {
+    if (club.requiresPassword) {
+      setClubJoinPassword('');
+      setPasswordModalClub(club);
+      return;
+    }
+    await joinPrivateClubByCode(club.inviteCode);
+  };
+
+  const handleCreateClub = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const created = await createPrivateClub({
       name: clubName,
       description: clubDesc,
       inviteCode: clubCustomCode,
       defaultVariant: clubDefaultVariant,
       accentColor: clubAccent,
       isPrivate: clubIsPrivate,
+      requiresPassword: clubRequiresPassword,
+      clubPassword: clubRequiresPassword ? clubPassword : '',
+      defaultSmallBlind: clubDefaultSb,
+      defaultBigBlind: Math.max(clubDefaultSb * 2, clubDefaultBb),
+      defaultStartingStack: clubDefaultStack,
+      defaultAnteMode: clubDefaultAnteMode,
+      allowMemberBlindControl: clubAllowMemberBlinds,
     });
     if (created) {
       setSelectedClubId(created.id);
@@ -128,6 +204,8 @@ export const PrivateClubsPanel: React.FC = () => {
     setClubName('');
     setClubDesc('');
     setClubCustomCode('');
+    setClubRequiresPassword(false);
+    setClubPassword('');
     setShowCreateClubModal(false);
   };
 
@@ -138,6 +216,11 @@ export const PrivateClubsPanel: React.FC = () => {
     setEditVariant(club.defaultVariant);
     setEditAccent(club.accentColor);
     setEditIsPrivate(club.isPrivate);
+    setEditDefaultSb(club.defaultSmallBlind ?? 50);
+    setEditDefaultBb(club.defaultBigBlind ?? 100);
+    setEditDefaultStack(club.defaultStartingStack ?? 10000);
+    setEditDefaultAnteMode(club.defaultAnteMode ?? 'per_player');
+    setEditAllowMemberBlinds(club.allowMemberBlindControl !== false);
   };
 
   const handleSaveClubEdit = (e: React.FormEvent) => {
@@ -149,6 +232,11 @@ export const PrivateClubsPanel: React.FC = () => {
       defaultVariant: editVariant,
       accentColor: editAccent,
       isPrivate: editIsPrivate,
+      defaultSmallBlind: Math.max(5, editDefaultSb),
+      defaultBigBlind: Math.max(editDefaultSb * 2, editDefaultBb),
+      defaultStartingStack: Math.max(1000, editDefaultStack),
+      defaultAnteMode: editDefaultAnteMode,
+      allowMemberBlindControl: editAllowMemberBlinds,
     });
     setEditingClub(null);
   };
@@ -156,6 +244,19 @@ export const PrivateClubsPanel: React.FC = () => {
   const openCreateTableForClub = () => {
     if (!selectedClub) return;
     setNewTableVariant(selectedClub.defaultVariant);
+    const sb = selectedClub.defaultSmallBlind ?? 50;
+    const bb = selectedClub.defaultBigBlind ?? 100;
+    const matchedPreset = `${sb}-${bb}`;
+    if (
+      matchedPreset === '25-50' ||
+      matchedPreset === '50-100' ||
+      matchedPreset === '100-200' ||
+      matchedPreset === '250-500' ||
+      matchedPreset === '500-1000'
+    ) {
+      setNewTableBlinds(matchedPreset);
+    }
+    setNewTableStack(selectedClub.defaultStartingStack ?? 10000);
     setNewTableName(`${selectedClub.name} · Mesa ${clubTables.length + 1}`);
     setNewTableInviteCode(`${selectedClub.inviteCode.split('-')[0]}-${Math.floor(100 + Math.random() * 899)}`);
     setShowCreateTableModal(true);
@@ -184,16 +285,98 @@ export const PrivateClubsPanel: React.FC = () => {
   };
 
   const isSelectedOwner = Boolean(
-    selectedClub && currentUser && selectedClub.ownerId === currentUser.id
+    selectedClub &&
+      currentUser &&
+      (selectedClub.ownerId === currentUser.id || currentUser.role === 'admin')
   );
   const isSelectedMember = Boolean(
     selectedClub &&
       currentUser &&
       selectedClub.members.some((m) => m.userId === currentUser.id)
   );
+  const canAdjustClubBlinds = Boolean(
+    selectedClub &&
+      (isSelectedOwner || (isSelectedMember && selectedClub.allowMemberBlindControl !== false))
+  );
 
   return (
     <div className="space-y-5">
+      {/* Club Privado Monthly Membership / Fee Banner */}
+      {isClubUser && (
+        <div
+          className={`rounded-2xl border p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+            isExemptClubUser
+              ? 'bg-gradient-to-r from-[#1A1408] via-[#12151E] to-[#111520] border-[#E2BD6C]/50'
+              : hasActiveClubSub
+                ? 'bg-emerald-950/25 border-emerald-500/40'
+                : 'bg-rose-950/30 border-rose-500/45'
+          }`}
+        >
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Crown className="w-4 h-4 text-[#E2BD6C]" />
+              <span className="text-xs font-bold uppercase tracking-wider text-white">
+                {isExemptClubUser
+                  ? 'Bunker Club · Cuenta Oficial Exenta'
+                  : hasActiveClubSub
+                    ? 'Membresía Club Privado Activa'
+                    : 'Cuota Mensual de Club Privado Pendiente'}
+              </span>
+              {isExemptClubUser && (
+                <span className="px-2 py-0.5 rounded bg-[#E2BD6C]/20 border border-[#E2BD6C]/45 text-[10px] font-bold text-[#F3D68A]">
+                  Exento de Pago
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-300">
+              {isExemptClubUser
+                ? 'Esta cuenta fundadora está exenta permanentemente de la cuota mensual de Club Privado.'
+                : hasActiveClubSub
+                  ? `Privilegios de club, torneos, ligas y streaming activos hasta ${currentUser?.clubSubscriptionPaidUntil?.slice(0, 10) ?? 'fin de ciclo'}.`
+                  : `Activa tu rol Club Privado para crear clubes, torneos, ligas y transmitir en vivo pagando ${CLUB_PRIVADO_MONTHLY_FEE_POINTS.toLocaleString('es-ES')} pts reales/mes o $${CLUB_PRIVADO_MONTHLY_FEE_USD} USD/mes.`}
+            </p>
+          </div>
+
+          {!isExemptClubUser && !hasActiveClubSub && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isPayingFee}
+                onClick={async () => {
+                  setIsPayingFee(true);
+                  await payClubMonthlyFee('points');
+                  setIsPayingFee(false);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-[#E2BD6C] hover:bg-[#F3D68A] text-slate-950 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                Pagar {CLUB_PRIVADO_MONTHLY_FEE_POINTS.toLocaleString('es-ES')} pts/mes
+              </button>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={usdPaymentRef}
+                  onChange={(e) => setUsdPaymentRef(e.target.value)}
+                  placeholder="Ref. pago USD..."
+                  className="w-28 rounded-xl bg-[#08090C] border border-white/15 px-2.5 py-2 text-xs text-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={isPayingFee}
+                  onClick={async () => {
+                    setIsPayingFee(true);
+                    await payClubMonthlyFee('real_money', usdPaymentRef);
+                    setIsPayingFee(false);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Pagar ${CLUB_PRIVADO_MONTHLY_FEE_USD}/mes
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Top Club Action Bar */}
       <div className="rounded-2xl luxury-card border border-white/10 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
@@ -202,7 +385,7 @@ export const PrivateClubsPanel: React.FC = () => {
             <span>Clubes Privados &amp; Mesas por Invitación</span>
           </p>
           <p className="text-xs text-slate-400">
-            Crea tu propio club con código privado, gestiona miembros y abre mesas personalizadas para jugar entre amigos reales.
+            Únete a clubes como Bunker Club usando código y contraseña, o crea tu propio club si cuentas con membresía Club Privado activa o Admin.
           </p>
         </div>
 
@@ -212,8 +395,8 @@ export const PrivateClubsPanel: React.FC = () => {
               type="text"
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value)}
-              placeholder="Código de club..."
-              className="w-40 rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs text-white font-mono uppercase focus:border-[#E2BD6C] focus:outline-none"
+              placeholder="Código (ej. BUNKER-CLUB)..."
+              className="w-44 rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs text-white font-mono uppercase focus:border-[#E2BD6C] focus:outline-none"
             />
             <button
               type="submit"
@@ -223,14 +406,20 @@ export const PrivateClubsPanel: React.FC = () => {
             </button>
           </form>
 
-          <button
-            type="button"
-            onClick={() => setShowCreateClubModal(true)}
-            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-rose-950/40 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Crear Club Privado</span>
-          </button>
+          {canCreateClub ? (
+            <button
+              type="button"
+              onClick={() => setShowCreateClubModal(true)}
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-rose-950/40 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Crear Club Privado</span>
+            </button>
+          ) : (
+            <span className="px-3 py-2 rounded-xl bg-[#121622] border border-white/10 text-[11px] text-slate-400">
+              Crear club requiere rol Club Privado activo
+            </span>
+          )}
         </div>
       </div>
 
@@ -379,10 +568,11 @@ export const PrivateClubsPanel: React.FC = () => {
                   {!isSelectedMember && (
                     <button
                       type="button"
-                      onClick={() => joinPrivateClubByCode(selectedClub.inviteCode)}
-                      className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer"
+                      onClick={() => void handleJoinSelectedClub(selectedClub)}
+                      className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                     >
-                      Unirse al Club
+                      {selectedClub.requiresPassword && <Lock className="w-3 h-3" />}
+                      <span>Unirse al Club</span>
                     </button>
                   )}
                 </div>
@@ -436,6 +626,59 @@ export const PrivateClubsPanel: React.FC = () => {
                 </div>
               </div>
 
+              {/* Club Member Blind Control Policy Strip */}
+              <div className="rounded-xl bg-[#090B10] border border-white/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <Sliders className="w-4 h-4 text-[#E2BD6C] shrink-0 mt-0.5" />
+                  <div>
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                      Control de Ciegas del Club
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs">
+                      <span className="font-mono font-bold text-white">
+                        Base: {selectedClub.defaultSmallBlind ?? 50}/{selectedClub.defaultBigBlind ?? 100} pts
+                      </span>
+                      <span className="text-slate-600">·</span>
+                      <span className="font-mono text-[#E2BD6C]">
+                        Stack {(selectedClub.defaultStartingStack ?? 10000).toLocaleString('es-ES')} pts
+                      </span>
+                      <span className="text-slate-600">·</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                          selectedClub.allowMemberBlindControl !== false
+                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                            : 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                        }`}
+                      >
+                        {selectedClub.allowMemberBlindControl !== false
+                          ? 'Miembros habilitados para ajustar ciegas'
+                          : 'Solo el anfitrión ajusta ciegas'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {isSelectedOwner && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updatePrivateClub(selectedClub.id, {
+                        allowMemberBlindControl: selectedClub.allowMemberBlindControl === false,
+                      })
+                    }
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
+                      selectedClub.allowMemberBlindControl !== false
+                        ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-200'
+                        : 'bg-[#161B26] hover:bg-[#1E2534] border-white/15 text-slate-300'
+                    }`}
+                  >
+                    {selectedClub.allowMemberBlindControl !== false
+                      ? 'Miembros: Pueden Cambiar Ciegas'
+                      : 'Permitir a Miembros'}
+                  </button>
+                )}
+              </div>
+
               {/* Club Custom Tables */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-3">
@@ -470,6 +713,7 @@ export const PrivateClubsPanel: React.FC = () => {
                     {clubTables.map((t) => {
                       const isCurrent = t.id === activeTable.id;
                       const code = t.inviteCode ?? t.id;
+                      const isEditingBlind = editingBlindTableId === t.id;
                       return (
                         <div
                           key={t.id}
@@ -514,6 +758,122 @@ export const PrivateClubsPanel: React.FC = () => {
                               </span>
                             </div>
                           </div>
+
+                          {/* Live Member Blind Control Bar */}
+                          {canAdjustClubBlinds && (
+                            <div className="rounded-lg bg-[#0E121B] border border-white/8 p-2 space-y-2">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#E2BD6C] flex items-center gap-1">
+                                  <Sliders className="w-3 h-3" />
+                                  Control de Ciegas en Vivo
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      adjustClubTableBlinds(
+                                        selectedClub.id,
+                                        t.id,
+                                        t.smallBlind * 2,
+                                        t.bigBlind * 2
+                                      )
+                                    }
+                                    className="px-1.5 py-0.5 rounded bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/35 text-[10px] font-bold text-rose-200 flex items-center gap-0.5 cursor-pointer"
+                                    title="Duplicar ciegas de esta mesa"
+                                  >
+                                    <TrendingUp className="w-2.5 h-2.5" />
+                                    <span>x2</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isEditingBlind) {
+                                        setEditingBlindTableId(null);
+                                      } else {
+                                        setCustomTableSb(t.smallBlind);
+                                        setCustomTableBb(t.bigBlind);
+                                        setEditingBlindTableId(t.id);
+                                      }
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-[#161B26] hover:bg-[#1F2636] border border-white/10 text-[10px] text-slate-300 cursor-pointer"
+                                  >
+                                    {isEditingBlind ? 'Cerrar' : 'Manual'}
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap gap-1">
+                                {CLUB_BLIND_PRESETS.map((preset) => {
+                                  const activePreset =
+                                    t.smallBlind === preset.sb && t.bigBlind === preset.bb;
+                                  return (
+                                    <button
+                                      key={preset.label}
+                                      type="button"
+                                      onClick={() =>
+                                        adjustClubTableBlinds(
+                                          selectedClub.id,
+                                          t.id,
+                                          preset.sb,
+                                          preset.bb
+                                        )
+                                      }
+                                      className={`px-2 py-0.5 rounded text-[10px] font-mono cursor-pointer border transition-colors ${
+                                        activePreset
+                                          ? 'bg-[#E2BD6C]/20 border-[#E2BD6C] text-[#F3D68A] font-bold'
+                                          : 'bg-[#141822] hover:bg-[#1D2333] border-white/10 text-slate-300'
+                                      }`}
+                                    >
+                                      {preset.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {isEditingBlind && (
+                                <div className="flex items-center gap-1.5 pt-1 border-t border-white/10">
+                                  <input
+                                    type="number"
+                                    min={5}
+                                    step={5}
+                                    value={customTableSb}
+                                    onChange={(e) => {
+                                      const val = Number(e.target.value) || 5;
+                                      setCustomTableSb(val);
+                                      setCustomTableBb(val * 2);
+                                    }}
+                                    className="w-16 rounded-lg bg-[#08090C] border border-white/15 px-2 py-1 text-[11px] font-mono text-white"
+                                    aria-label="Ciega pequeña"
+                                  />
+                                  <span className="text-slate-500 text-xs">/</span>
+                                  <input
+                                    type="number"
+                                    min={10}
+                                    step={10}
+                                    value={customTableBb}
+                                    onChange={(e) => setCustomTableBb(Number(e.target.value) || 10)}
+                                    className="w-16 rounded-lg bg-[#08090C] border border-white/15 px-2 py-1 text-[11px] font-mono text-white"
+                                    aria-label="Ciega grande"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      adjustClubTableBlinds(
+                                        selectedClub.id,
+                                        t.id,
+                                        customTableSb,
+                                        customTableBb
+                                      );
+                                      setEditingBlindTableId(null);
+                                    }}
+                                    className="flex-1 py-1 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Aplicar
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
 
                           <div className="flex items-center gap-2">
                             <button
@@ -606,7 +966,7 @@ export const PrivateClubsPanel: React.FC = () => {
       {/* Create Private Club Modal */}
       {showCreateClubModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-md rounded-2xl luxury-card border border-white/15 p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-md rounded-2xl luxury-card border border-white/15 p-6 shadow-2xl max-h-[92%] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
               <h2 className="font-display text-lg font-bold text-white">Nuevo Club Privado</h2>
               <button
@@ -697,6 +1057,65 @@ export const PrivateClubsPanel: React.FC = () => {
                   ))}
                 </div>
               </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                    SB Base
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    step={5}
+                    value={clubDefaultSb}
+                    onChange={(e) => {
+                      const v = Number(e.target.value) || 25;
+                      setClubDefaultSb(v);
+                      setClubDefaultBb(v * 2);
+                    }}
+                    className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs font-mono text-white focus:border-[#E2BD6C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                    BB Base
+                  </label>
+                  <input
+                    type="number"
+                    min={10}
+                    step={10}
+                    value={clubDefaultBb}
+                    onChange={(e) => setClubDefaultBb(Number(e.target.value) || 50)}
+                    className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs font-mono text-white focus:border-[#E2BD6C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                    Stack Base
+                  </label>
+                  <input
+                    type="number"
+                    min={1000}
+                    step={500}
+                    value={clubDefaultStack}
+                    onChange={(e) => setClubDefaultStack(Number(e.target.value) || 10000)}
+                    className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs font-mono text-white focus:border-[#E2BD6C] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Modo de Ante por Defecto
+                </label>
+                <select
+                  value={clubDefaultAnteMode}
+                  onChange={(e) => setClubDefaultAnteMode(e.target.value as AnteMode)}
+                  className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs text-white focus:border-[#E2BD6C] focus:outline-none"
+                >
+                  <option value="none">Sin Ante</option>
+                  <option value="per_player">Ante por Jugador</option>
+                  <option value="big_blind_ante">Big Blind Ante</option>
+                </select>
+              </div>
               <label className="flex items-center justify-between gap-3 rounded-xl bg-[#0B0E14] border border-white/10 px-3.5 py-2.5 cursor-pointer">
                 <div>
                   <span className="block text-xs font-semibold text-white">Club Privado por Código</span>
@@ -709,6 +1128,50 @@ export const PrivateClubsPanel: React.FC = () => {
                   checked={clubIsPrivate}
                   onChange={(e) => setClubIsPrivate(e.target.checked)}
                   className="w-4 h-4 accent-rose-600 cursor-pointer shrink-0"
+                />
+              </label>
+              <div className="rounded-xl bg-[#0B0E14] border border-amber-500/25 px-3.5 py-2.5 space-y-2">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <span className="block text-xs font-semibold text-amber-300">
+                      Proteger Club con Contraseña
+                    </span>
+                    <span className="block text-[11px] text-slate-400">
+                      Exige una clave además del código para ingresar al club.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={clubRequiresPassword}
+                    onChange={(e) => setClubRequiresPassword(e.target.checked)}
+                    className="w-4 h-4 accent-amber-500 cursor-pointer shrink-0"
+                  />
+                </label>
+                {clubRequiresPassword && (
+                  <input
+                    type="password"
+                    required
+                    value={clubPassword}
+                    onChange={(e) => setClubPassword(e.target.value)}
+                    placeholder="Contraseña de acceso del club..."
+                    className="w-full rounded-xl bg-[#08090C] border border-amber-400/40 px-3 py-2 text-xs text-white focus:border-amber-300 focus:outline-none"
+                  />
+                )}
+              </div>
+              <label className="flex items-center justify-between gap-3 rounded-xl bg-[#0B0E14] border border-emerald-500/20 px-3.5 py-2.5 cursor-pointer">
+                <div>
+                  <span className="block text-xs font-semibold text-emerald-300">
+                    Control de Ciegas para Miembros
+                  </span>
+                  <span className="block text-[11px] text-slate-400">
+                    Permite que los miembros suban o ajusten ciegas en las mesas del club.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={clubAllowMemberBlinds}
+                  onChange={(e) => setClubAllowMemberBlinds(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-500 cursor-pointer shrink-0"
                 />
               </label>
               <div className="flex items-center justify-end gap-2 pt-2">
@@ -734,7 +1197,7 @@ export const PrivateClubsPanel: React.FC = () => {
       {/* Edit Club Modal */}
       {editingClub && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-md rounded-2xl luxury-card border border-white/15 p-6 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl luxury-card border border-white/15 p-6 shadow-2xl max-h-[92%] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
               <h2 className="font-display text-lg font-bold text-white">Editar Club Privado</h2>
               <button
@@ -791,6 +1254,73 @@ export const PrivateClubsPanel: React.FC = () => {
                   </select>
                 </div>
               </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">SB Base</label>
+                  <input
+                    type="number"
+                    min={5}
+                    step={5}
+                    value={editDefaultSb}
+                    onChange={(e) => {
+                      const v = Number(e.target.value) || 25;
+                      setEditDefaultSb(v);
+                      setEditDefaultBb(v * 2);
+                    }}
+                    className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">BB Base</label>
+                  <input
+                    type="number"
+                    min={10}
+                    step={10}
+                    value={editDefaultBb}
+                    onChange={(e) => setEditDefaultBb(Number(e.target.value) || 50)}
+                    className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Stack Base</label>
+                  <input
+                    type="number"
+                    min={1000}
+                    step={500}
+                    value={editDefaultStack}
+                    onChange={(e) => setEditDefaultStack(Number(e.target.value) || 10000)}
+                    className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">Modo de Ante</label>
+                <select
+                  value={editDefaultAnteMode}
+                  onChange={(e) => setEditDefaultAnteMode(e.target.value as AnteMode)}
+                  className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2 text-xs text-white"
+                >
+                  <option value="none">Sin Ante</option>
+                  <option value="per_player">Ante por Jugador</option>
+                  <option value="big_blind_ante">Big Blind Ante</option>
+                </select>
+              </div>
+              <label className="flex items-center justify-between gap-3 rounded-xl bg-[#0B0E14] border border-emerald-500/20 px-3.5 py-2.5 cursor-pointer">
+                <div>
+                  <span className="block text-xs font-semibold text-emerald-300">
+                    Permitir Control de Ciegas a Miembros
+                  </span>
+                  <span className="block text-[11px] text-slate-400">
+                    Autoriza a miembros activos a ajustar ciegas en vivo dentro del club.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={editAllowMemberBlinds}
+                  onChange={(e) => setEditAllowMemberBlinds(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-500 cursor-pointer shrink-0"
+                />
+              </label>
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -814,7 +1344,7 @@ export const PrivateClubsPanel: React.FC = () => {
       {/* Create Custom Table Inside Club Modal */}
       {showCreateTableModal && selectedClub && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-md rounded-2xl luxury-card border border-white/15 p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-md rounded-2xl luxury-card border border-white/15 p-6 shadow-2xl max-h-[92%] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
               <div>
                 <p className="text-[10px] uppercase tracking-wider text-[#E2BD6C] font-semibold">
@@ -878,7 +1408,9 @@ export const PrivateClubsPanel: React.FC = () => {
                   <select
                     value={newTableBlinds}
                     onChange={(e) =>
-                      setNewTableBlinds(e.target.value as '25-50' | '50-100' | '100-200' | '250-500')
+                      setNewTableBlinds(
+                        e.target.value as '25-50' | '50-100' | '100-200' | '250-500' | '500-1000'
+                      )
                     }
                     className="w-full rounded-xl bg-[#08090C] border border-white/10 px-3 py-2.5 text-sm text-white focus:border-[#E2BD6C] focus:outline-none"
                   >
@@ -886,6 +1418,7 @@ export const PrivateClubsPanel: React.FC = () => {
                     <option value="50-100">50 / 100 pts</option>
                     <option value="100-200">100 / 200 pts</option>
                     <option value="250-500">250 / 500 pts</option>
+                    <option value="500-1000">500 / 1.000 pts</option>
                   </select>
                 </div>
                 <div>
@@ -959,6 +1492,58 @@ export const PrivateClubsPanel: React.FC = () => {
                   className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer"
                 >
                   Abrir Mesa en Club
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Password Modal for Protected Clubs (e.g. Bunker Club) */}
+      {passwordModalClub && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="w-full max-w-sm rounded-2xl luxury-card border border-[#E2BD6C]/40 p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <Lock className="w-4 h-4 text-[#E2BD6C]" />
+                <h3 className="font-display text-base font-bold text-white">
+                  Acceso a {passwordModalClub.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordModalClub(null)}
+                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300">
+              Este club privado requiere contraseña de acceso. Código: <span className="font-mono text-[#E2BD6C]">{passwordModalClub.inviteCode}</span>
+            </p>
+            <form onSubmit={handleJoinClubWithPassword} className="space-y-3">
+              <input
+                type="password"
+                autoFocus
+                required
+                value={clubJoinPassword}
+                onChange={(e) => setClubJoinPassword(e.target.value)}
+                placeholder="Contraseña del club..."
+                className="w-full rounded-xl bg-[#08090C] border border-[#E2BD6C]/45 px-3.5 py-2.5 text-sm text-white focus:border-[#E2BD6C] focus:outline-none"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalClub(null)}
+                  className="px-3.5 py-2 rounded-xl bg-[#1A1D26] text-xs text-slate-300 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white cursor-pointer"
+                >
+                  Entrar al Club
                 </button>
               </div>
             </form>

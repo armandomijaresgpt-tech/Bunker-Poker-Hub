@@ -128,8 +128,8 @@ export const TableCustomizationModal: React.FC<TableCustomizationModalProps> = (
   const activeNeonIntensity = preferences.neonIntensity ?? 1.0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="w-full max-w-xl rounded-2xl luxury-card border border-[#E2BD6C]/30 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2.5 sm:p-4">
+      <div className="w-full max-w-xl rounded-2xl luxury-card border border-[#E2BD6C]/30 shadow-2xl overflow-hidden max-h-[92%] flex flex-col">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <Sliders className="w-4 h-4 text-[#E2BD6C]" />

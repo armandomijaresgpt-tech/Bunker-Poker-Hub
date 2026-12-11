@@ -45,8 +45,8 @@ export const HandReplayerModal: React.FC<HandReplayerModalProps> = ({ hand, onCl
   const stepActions = (hand.actions ?? []).filter((a) => a.phase === currentStep.phase);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4">
-      <div className="w-full max-w-2xl rounded-2xl luxury-card border border-[#E2BD6C]/35 shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-2.5 sm:p-4">
+      <div className="w-full max-w-2xl rounded-2xl luxury-card border border-[#E2BD6C]/35 shadow-2xl max-h-[92%] overflow-y-auto">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
           <div>
             <p className="text-[11px] uppercase tracking-wider text-[#E2BD6C] font-semibold">
